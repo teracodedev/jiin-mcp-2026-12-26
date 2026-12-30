@@ -1,0 +1,36 @@
+[project]
+name = "jiin-mcp"
+version = "0.1.0"
+description = "寺院管理システム用MCPサーバー（Jiin MCP Server）"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.15"
+dependencies = [
+    "fastmcp>=4.2.12,<4.3",
+]
+
+[project.scripts]
+jiin-mcp = "jiin_mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py315"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "ANN"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = ["error::DeprecationWarning:jiin_mcp.*"]

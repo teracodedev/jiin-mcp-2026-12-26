@@ -1,1 +1,329 @@
 # jiin-mcp-2026-12-26
+
+Jiin MCP Server v0.1.0
+
+## プロジェクトの目的
+
+安心寺務サービス株式会社の寺院管理ソフトを、将来的にChatGPTから検索・参照・操作できるようにするためのMCPサーバーです。
+
+v0.1.0 はMCPサーバーの基本構成とChatGPTとの接続確認を目的としたバージョンです。Accessデータベースへの接続は行いません。
+
+## システム構成
+
+```text
+ChatGPT（Web）
+  ↓
+OpenAI Secure MCP Tunnel
+  ↑ tunnel-client からの外向きHTTPS通信
+tunnel-client（Windows PC）
+  ↓ http://127.0.0.1:8000/mcp
+Jiin MCP Server（同じWindows PC上のFastMCP）
+  ↓
+Accessデータベース（将来対応）
+```
+
+MCPサーバーは `127.0.0.1` で待ち受けます。`tunnel-client` がOpenAIへ外向きに接続するため、ルーターのポート開放や固定IPアドレスは不要です。
+
+### 提供するツール
+
+| ツール | 引数 | 内容 |
+| --- | --- | --- |
+| `ping` | なし | 疎通確認。`status: ok`、`message: pong` を返します。 |
+| `get_server_info` | なし | サーバー名、バージョン、稼働状態、タイムゾーン付きの現在日時を返します。 |
+| `echo` | `message`（最大1000文字） | 受け取った文字列をそのまま返します。 |
+
+### ディレクトリ構成
+
+```text
+src/jiin_mcp/
+  __init__.py        サーバー名とバージョン
+  config.py          環境変数による設定
+  logging_config.py  ログ設定とツール呼び出しの記録
+  server.py          サーバーの構築と起動
+  tools/system.py    接続確認用ツール
+tests/test_system.py 単体テストとMCPプロトコル経由のテスト
+scripts/start.ps1    PowerShell用の起動スクリプト
+```
+
+新しいツールを追加する場合は、`src/jiin_mcp/tools/` にモジュールを作成し、`tools/__init__.py` の `register_tools` から登録します。
+
+## 必要なソフトウェア
+
+- Windows 11
+- Git
+- [uv](https://docs.astral.sh/uv/)
+- Python 3.15（uvが自動で取得します）
+- OpenAI `tunnel-client`（ChatGPTと接続する場合）
+- Node.js（MCP Inspectorを使う場合のみ）
+
+## Windowsでのセットアップ方法
+
+1. uvをインストールします。
+
+   ```powershell
+   winget install --id astral-sh.uv -e
+   ```
+
+   インストール後、PowerShellを開き直してください。
+
+2. プロジェクトのディレクトリに移動し、依存関係をインストールします。
+
+   ```powershell
+   cd C:\teracode\jiin-mcp-2026-12-26
+   uv sync
+   ```
+
+3. 設定を変更する場合は `.env` を作成して編集します。既定値のままであれば不要です。
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+| 環境変数 | 既定値 | 説明 |
+| --- | --- | --- |
+| `JIIN_MCP_HOST` | `127.0.0.1` | 待ち受けホスト |
+| `JIIN_MCP_PORT` | `8000` | 待ち受けポート |
+| `JIIN_MCP_PATH` | `/mcp` | MCPエンドポイントのパス |
+| `JIIN_MCP_LOG_LEVEL` | `INFO` | ログレベル |
+
+## uvの使用方法
+
+```powershell
+uv sync                 # uv.lock に従って依存関係をインストール
+uv run <コマンド>       # プロジェクトの仮想環境で実行
+uv add <パッケージ>     # 依存関係を追加
+uv add --dev <パッケージ>  # 開発用の依存関係を追加
+uv lock --upgrade       # 依存関係を更新
+```
+
+`uv.lock` はGitで管理します。
+
+## MCPサーバーの起動方法
+
+```powershell
+.\scripts\start.ps1
+```
+
+実行ポリシーで拒否される場合は、次のように実行します。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+スクリプトは `.env` があれば読み込みます。PowerShellで設定済みの環境変数は `.env` より優先されます。
+
+uvから直接起動することもできます。
+
+```powershell
+uv run jiin-mcp
+uv run --env-file .env jiin-mcp
+```
+
+起動すると `サーバー起動 name=Jiin MCP Server version=0.1.0` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。
+
+## MCPサーバーの停止方法
+
+起動したPowerShellで `Ctrl+C` を押します。
+
+## テストの実行方法
+
+```powershell
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
+
+コードを整形する場合は `uv run ruff format .` を実行します。
+
+テストには、ツールの単体テスト、インプロセスのMCP接続テスト、実際にサーバーを起動してStreamable HTTPで接続するテストが含まれます。
+
+## ローカル接続確認方法
+
+MCPサーバーを起動したまま、別のPowerShellで確認します。
+
+### FastMCP CLI
+
+```powershell
+uv run fastmcp list http://127.0.0.1:8000/mcp --auth none
+uv run fastmcp call http://127.0.0.1:8000/mcp ping --auth none
+uv run fastmcp call http://127.0.0.1:8000/mcp get_server_info --auth none
+uv run fastmcp call http://127.0.0.1:8000/mcp echo "message=こんにちは、善法寺です" --auth none
+```
+
+### MCP Inspector
+
+Web画面で確認する場合は、次のコマンドを実行します。
+
+```powershell
+npx @modelcontextprotocol/inspector@latest
+```
+
+開いた画面でトランスポートにStreamable HTTPを選び、URLに `http://127.0.0.1:8000/mcp` を指定して接続します。
+
+コマンドラインでも確認できます。
+
+```powershell
+npx @modelcontextprotocol/inspector@latest --cli http://127.0.0.1:8000/mcp --method tools/list
+npx @modelcontextprotocol/inspector@latest --cli http://127.0.0.1:8000/mcp --method tools/call --tool-name ping
+```
+
+MCP Inspectorの最新版は新しいNode.jsを必要とします。`EBADENGINE` の警告が出る場合はNode.jsを更新してください。
+
+## Secure MCP Tunnelの設定方法
+
+以下は2026年12月29日時点の公式ドキュメントに基づく手順です。
+
+- [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+- [tunnel-client オンボーディング](https://github.com/openai/tunnel-client/blob/master/docs/onboarding.md)
+- [tunnel-client 権限](https://github.com/openai/tunnel-client/blob/master/docs/permissions.md)
+
+### 仕組みと前提
+
+`tunnel-client` はOpenAIの `api.openai.com:443` へ外向きのHTTPSで接続し、ランタイムAPIキーで認証します。OpenAI側に届いたMCPリクエストを取得してローカルのMCPサーバーへ転送し、応答を同じ経路で返します。
+
+必要なものは次の3つです。
+
+- OpenAI Platformで作成した `tunnel_id`
+- `tunnel-client` 用のランタイムAPIキー
+- `tunnel-client` から到達できるMCPサーバー
+
+必要な権限はOpenAI Platformの組織単位で設定されます。
+
+- トンネルの作成・編集: Tunnels **Read + Manage**
+- `tunnel-client` の実行、ChatGPTでのトンネル選択: Tunnels **Read + Use**
+
+個人アカウントの場合は、そのアカウントに属する個人用のPlatform組織を使います。
+
+### 1. トンネルを作成する
+
+1. [Platform の Tunnels 設定](https://platform.openai.com/settings/organization/tunnels)を開きます。
+2. トンネルを作成し、管理するPlatform組織と、利用するChatGPTワークスペースの両方を関連付けます。
+3. 発行された `tunnel_id`（`tunnel_...`）を控えます。作成後、有効になるまで25〜30秒ほど待ちます。
+
+### 2. ランタイムAPIキーを作成する
+
+1. [Platform の API keys](https://platform.openai.com/settings/organization/api-keys)を開きます。
+2. **Restricted** のキーを作成し、Tunnels の **Read + Use** だけを付与します。
+
+**All** 権限のキーやAdmin APIキーは使わないでください。
+
+### 3. tunnel-client を入手する
+
+Tunnels設定画面のダウンロードリンク、または[最新リリース](https://github.com/openai/tunnel-client/releases/latest)から、Windows用の `tunnel-client-vX.Y.Z-windows-amd64.zip`（ARM機は `windows-arm64`）を取得します。`tunnel-client-runtime-*` は実行専用で、初期設定用のコマンドが含まれません。
+
+同じリリースの `SHA256SUMS.txt` と照合してから、リポジトリ外のフォルダーに展開します。
+
+```powershell
+Get-FileHash .\tunnel-client-vX.Y.Z-windows-amd64.zip -Algorithm SHA256
+Expand-Archive .\tunnel-client-vX.Y.Z-windows-amd64.zip C:\tools\tunnel-client
+cd C:\tools\tunnel-client
+.\tunnel-client.exe --version
+.\tunnel-client.exe help quickstart
+```
+
+同梱の `cloudflared.exe` は管理型Cloudflare構成用です。この手順では使いません。
+
+### 4. プロファイルを作成する
+
+```powershell
+.\tunnel-client.exe init `
+  --sample sample_mcp_remote_no_auth `
+  --profile jiin-mcp `
+  --tunnel-id tunnel_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx `
+  --mcp-server-url http://127.0.0.1:8000/mcp
+```
+
+プロファイルは既定で `%USERPROFILE%\.config\tunnel-client\jiin-mcp.yaml` に保存されます。APIキー自体は保存されず、`env:CONTROL_PLANE_API_KEY` という参照だけが記録されます。
+
+### 5. APIキーを設定して起動する
+
+Jiin MCP Serverを起動した状態で、別のPowerShellから実行します。キーを履歴に残さないよう、マスク入力で受け取ります。
+
+```powershell
+cd C:\tools\tunnel-client
+$secure = Read-Host "CONTROL_PLANE_API_KEY" -AsSecureString
+$env:CONTROL_PLANE_API_KEY = [System.Net.NetworkCredential]::new("", $secure).Password
+
+.\tunnel-client.exe doctor --profile jiin-mcp --explain
+.\tunnel-client.exe run --profile jiin-mcp
+```
+
+この環境変数は、そのPowerShellのウィンドウを閉じるまで有効です。
+
+### 6. 状態を確認する
+
+```powershell
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8080/healthz
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8080/readyz
+```
+
+管理画面を使う場合は `run --profile jiin-mcp --admin-ui.enabled` で起動し、`http://127.0.0.1:8080/ui` を開きます。
+
+ChatGPTで登録・利用している間は、Jiin MCP Serverと `tunnel-client` の両方を起動したままにしてください。停止するときは `Ctrl+C` を押します。
+
+## ChatGPTへのカスタムMCPサーバーの登録方法
+
+参考: [Add custom MCP server](https://developers.openai.com/api/docs/guides/custom-mcp-server)、[Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+
+1. Web版ChatGPTで [Plugins](https://chatgpt.com/plugins) を開きます。
+2. プラスボタンから **Add custom MCP server**（カスタムMCPサーバーを追加）を選びます。
+3. 名前に `Jiin MCP Server` を入力します。
+4. **Connection** で **Tunnel**（トンネル）を選び、作成したトンネルを選択するか `tunnel_id` を入力します。
+5. 認証は **No authentication** を選びます。v0.1.0 のMCPサーバー自体には認証を設けておらず、外部からの経路はトンネルの認証と組織・ワークスペースの権限で保護します。
+6. リスク警告を確認し、**I understand and want to continue** を選びます。
+7. **Create as a plugin** を選び、`ping`、`get_server_info`、`echo` が検出されたことを確認します。
+8. 作成されたプラグインをインストールします。
+
+現在のPlugins画面では、事前にDeveloper Modeを有効にする必要はありません。
+
+### 利用条件に関する注意
+
+OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対象としてChatGPT BusinessとEnterprise/Eduが記載されており、Plusへの言及はありません。また、接続はWeb版のみとされています。Plusアカウントで実際に利用できるかは、上記の手順で確認してください。
+
+## ChatGPTからの動作確認方法
+
+1. 新しい会話を開きます。
+2. 入力欄で `@` を入力し、`Jiin MCP Server` を選びます。
+3. 次の指示を1つずつ送ります。
+
+| 指示 | 期待するツール | 期待する結果 |
+| --- | --- | --- |
+| Jiin MCP Serverとの接続を確認してください | `ping` | `status: ok`、`message: pong` |
+| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.1.0` |
+| こんにちは、善法寺です、という文字列をMCPサーバーに送信してください | `echo` | 送信した文字列 |
+
+ツール呼び出しの詳細を展開すると、入出力のJSONを確認できます。サーバー側のPowerShellにも `ツール呼び出し` と `ツール成功` のログが表示されます。
+
+プラグインの選択はそのメッセージにだけ適用されます。続けて別のツールを呼ぶ場合は、再度 `@` で選択してください。意図したツールが選ばれない場合は、「Jiin MCP Server の ping ツールを使ってください」のようにツール名を明示します。
+
+ツールの定義を変更した場合は、サーバーを再起動し、ChatGPTのPluginsで **Refresh** を実行してください。
+
+## トラブルシューティング
+
+| 症状 | 対処 |
+| --- | --- |
+| `uv` が見つからない | uvのインストール後にPowerShellを開き直します。 |
+| `start.ps1` が実行できない | `powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1` を使います。 |
+| サーバーがすぐに終了する | ポート8000が使用中でないか確認します。必要なら `JIIN_MCP_PORT` を変更し、`tunnel-client` のURLも合わせます。 |
+| 設定エラーが表示される | `.env` と環境変数の値を確認します。 |
+| 日本語が文字化けする | `start.ps1` を使うか、`$env:PYTHONUTF8 = "1"` を設定します。 |
+| Platformで「Tunnels access required」 | 対象のPlatform組織を選び、Tunnelsの権限を付与します。反映には最大15分かかることがあります。 |
+| ChatGPTにトンネルが表示されない | トンネルにChatGPTワークスペースが関連付けられているか、操作者にTunnels Read + Useがあるか確認します。 |
+| ツールの検出や呼び出しに失敗する | Jiin MCP Serverと `tunnel-client` が起動中か確認し、`doctor --profile jiin-mcp --explain` を再実行します。 |
+| `tunnel_runtime_key_scope_required` | ランタイムAPIキーにTunnels Useが付いているか確認します。 |
+| `tunnel_use_forbidden` | 有効な組織またはワークスペースが、そのトンネルのUse権限を持つか確認します。 |
+| `tunnel-client` のヘルスポートが競合する | プロファイル作成時に `--health-listen-addr 127.0.0.1:8081` などを指定します。 |
+| ChatGPTで登録できない | アカウントやワークスペースのポリシー、Lockdownなどの制限を確認します。 |
+
+## セキュリティ上の注意事項
+
+- `JIIN_MCP_HOST` は `127.0.0.1` のままにしてください。v0.1.0 のMCPサーバー自体には認証がないため、`0.0.0.0` などで待ち受けると同じネットワーク上の他の端末から接続されるおそれがあります。
+- ループバックで起動した場合、FastMCPのHost/Origin検証が有効になり、ブラウザ経由のDNSリバインディングを防ぎます。
+- 同じPC上の他のプログラムからは `127.0.0.1:8000` に接続できます。信頼できるPCで運用してください。
+- ランタイムAPIキーは最小権限にし、`.env`、ソースコード、チャット、ログに書かないでください。漏えいした場合はPlatformで無効化します。
+- トンネルに関連付ける組織とワークスペースは必要なものだけにしてください。
+- `tunnel-client` の `--log.http-raw-unsafe` は機密情報を記録するおそれがあるため、通常は使わないでください。
+- ログにはツール名、成否、処理時間、例外の種類だけを記録し、入力内容や戻り値は記録しません。
+- 予期しない例外の詳細はクライアントに返しません。
+- `.env` と `*.mdb` はGitの管理対象外です。
+- 将来、門徒情報などの個人情報を扱う際は、MCPサーバー側の認証・認可とアクセス制御を別途設計してください。

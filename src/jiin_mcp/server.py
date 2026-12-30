@@ -1,0 +1,85 @@
+"""Jiin MCP Server の構築と起動。"""
+
+import logging
+import sys
+from collections.abc import AsyncIterator
+
+from fastmcp import FastMCP
+from fastmcp.server.lifespan import lifespan
+
+from jiin_mcp import SERVER_NAME, __version__
+from jiin_mcp.config import ConfigError, Settings
+from jiin_mcp.logging_config import ToolLoggingMiddleware, configure_logging
+from jiin_mcp.tools import register_tools
+
+logger = logging.getLogger(__name__)
+
+INSTRUCTIONS = (
+    "Jiin MCP Server は寺院管理システム用のMCPサーバーです。"
+    "現在は接続確認用のツールのみを提供しています。"
+    "接続確認には ping、サーバーのバージョンや稼働状態の確認には get_server_info、"
+    "文字列の送受信確認には echo を使用してください。"
+)
+
+
+@lifespan
+async def server_lifespan(server: FastMCP) -> AsyncIterator[dict[str, object]]:
+    logger.info("サーバー起動 name=%s version=%s", SERVER_NAME, __version__)
+    try:
+        yield {}
+    finally:
+        logger.info("サーバー終了 name=%s", SERVER_NAME)
+
+
+def create_server() -> FastMCP:
+    mcp = FastMCP(
+        name=SERVER_NAME,
+        version=__version__,
+        description="寺院管理システム用MCPサーバー",
+        instructions=INSTRUCTIONS,
+        lifespan=server_lifespan,
+        middleware=[ToolLoggingMiddleware()],
+        mask_error_details=True,
+        on_duplicate="error",
+    )
+    register_tools(mcp)
+    return mcp
+
+
+def main() -> None:
+    try:
+        settings = Settings.from_env()
+    except ConfigError as exc:
+        configure_logging("INFO")
+        logger.error("設定エラー: %s", exc)
+        sys.exit(2)
+
+    configure_logging(settings.log_level)
+    if not settings.is_loopback:
+        logger.warning(
+            "ループバック以外のホストで待ち受けます。外部から接続できる可能性があります。"
+        )
+
+    mcp = create_server()
+    try:
+        mcp.run(
+            transport="http",
+            host=settings.host,
+            port=settings.port,
+            path=settings.path,
+            log_level="warning",
+            show_banner=False,
+        )
+    except KeyboardInterrupt:
+        pass
+    except SystemExit as exc:
+        if exc.code not in (0, None):
+            logger.error("サーバーが異常終了しました code=%s", exc.code)
+        raise
+    except Exception as exc:
+        logger.error("サーバーエラー error=%s", type(exc).__name__)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
