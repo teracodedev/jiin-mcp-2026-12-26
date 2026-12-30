@@ -6,10 +6,28 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+ALLOWED_DB_DRIVERS = (
+    "Microsoft Access Driver (*.mdb)",
+    "Microsoft Access Driver (*.mdb, *.accdb)",
+)
+DEFAULT_DB_TIMEOUT = 10
+MIN_DB_TIMEOUT = 1
+MAX_DB_TIMEOUT = 120
 
 
 class ConfigError(ValueError):
     """設定値が不正な場合のエラー。"""
+
+
+def parse_bool(value: str, name: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in TRUE_VALUES:
+        return True
+    if normalized in FALSE_VALUES:
+        return False
+    raise ConfigError(f"{name} には true または false を指定してください。")
 
 
 @dataclass(frozen=True)
@@ -18,6 +36,11 @@ class Settings:
     port: int = 8000
     path: str = "/mcp"
     log_level: str = "INFO"
+    db_enabled: bool = False
+    db_path: str = ""
+    db_driver: str = "auto"
+    db_timeout: int = DEFAULT_DB_TIMEOUT
+    db_allow_counts: bool = False
 
     @property
     def is_loopback(self) -> bool:
@@ -53,4 +76,38 @@ class Settings:
         if log_level not in LOG_LEVELS:
             raise ConfigError(f"JIIN_MCP_LOG_LEVEL は {', '.join(LOG_LEVELS)} のいずれかです。")
 
-        return cls(host=host, port=port, path=path, log_level=log_level)
+        db_enabled = parse_bool(env.get("JIIN_DB_ENABLED", "false"), "JIIN_DB_ENABLED")
+        db_path = env.get("JIIN_DB_PATH", default.db_path).strip()
+        db_driver = env.get("JIIN_DB_DRIVER", default.db_driver).strip() or "auto"
+        if db_driver != "auto" and db_driver not in ALLOWED_DB_DRIVERS:
+            raise ConfigError(
+                "JIIN_DB_DRIVER には auto、"
+                "Microsoft Access Driver (*.mdb)、"
+                "Microsoft Access Driver (*.mdb, *.accdb) のいずれかを指定してください。"
+            )
+
+        raw_timeout = env.get("JIIN_DB_TIMEOUT", str(default.db_timeout)).strip()
+        try:
+            db_timeout = int(raw_timeout)
+        except ValueError:
+            raise ConfigError("JIIN_DB_TIMEOUT には整数を指定してください。") from None
+        if not MIN_DB_TIMEOUT <= db_timeout <= MAX_DB_TIMEOUT:
+            raise ConfigError(
+                f"JIIN_DB_TIMEOUT には {MIN_DB_TIMEOUT}〜{MAX_DB_TIMEOUT} の値を指定してください。"
+            )
+
+        db_allow_counts = parse_bool(
+            env.get("JIIN_DB_ALLOW_COUNTS", "false"), "JIIN_DB_ALLOW_COUNTS"
+        )
+
+        return cls(
+            host=host,
+            port=port,
+            path=path,
+            log_level=log_level,
+            db_enabled=db_enabled,
+            db_path=db_path,
+            db_driver=db_driver,
+            db_timeout=db_timeout,
+            db_allow_counts=db_allow_counts,
+        )

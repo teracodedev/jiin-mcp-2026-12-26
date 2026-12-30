@@ -1,12 +1,12 @@
 # jiin-mcp-2026-12-26
 
-Jiin MCP Server v0.1.0
+Jiin MCP Server v0.2.0
 
 ## プロジェクトの目的
 
 安心寺務サービス株式会社の寺院管理ソフトを、将来的にChatGPTから検索・参照・操作できるようにするためのMCPサーバーです。
 
-v0.1.0 はMCPサーバーの基本構成とChatGPTとの接続確認を目的としたバージョンです。Accessデータベースへの接続は行いません。
+v0.2.0 では、Microsoft Access の `.mdb` ファイルへ読み取り専用で接続し、テーブル構造などのメタデータを取得する基盤を追加しています。実際のレコード内容の検索や更新は行いません。対応するファイル形式は `.mdb` のみです。
 
 ## システム構成
 
@@ -19,7 +19,7 @@ tunnel-client（Windows PC）
   ↓ http://127.0.0.1:8000/mcp
 Jiin MCP Server（同じWindows PC上のFastMCP）
   ↓
-Accessデータベース（将来対応）
+Accessデータベース（.mdb、読み取り専用）
 ```
 
 MCPサーバーは `127.0.0.1` で待ち受けます。`tunnel-client` がOpenAIへ外向きに接続するため、ルーターのポート開放や固定IPアドレスは不要です。
@@ -31,18 +31,33 @@ MCPサーバーは `127.0.0.1` で待ち受けます。`tunnel-client` がOpenAI
 | `ping` | なし | 疎通確認。`status: ok`、`message: pong` を返します。 |
 | `get_server_info` | なし | サーバー名、バージョン、稼働状態、タイムゾーン付きの現在日時を返します。 |
 | `echo` | `message`（最大1000文字） | 受け取った文字列をそのまま返します。 |
+| `check_access_environment` | なし | Access接続に必要なPython、pyodbc、ODBCドライバーを確認します。 |
+| `check_database_connection` | なし | 設定された `.mdb` へ読み取り専用で接続できるか確認します。 |
+| `get_database_overview` | なし | テーブル数、ビュー数、リレーション数などの概要を返します。 |
+| `list_tables` | `name_filter`、`limit`、`offset` | ユーザーテーブル一覧を返します。 |
+| `describe_table` | `table_name` | 指定テーブルのカラム構造を返します。 |
+| `get_primary_keys` | `table_name` | 指定テーブルの主キーを返します。 |
+| `get_indexes` | `table_name` | 指定テーブルのインデックスを返します。 |
+| `get_relationships` | `table_name`、`limit`、`offset` | 確認できたリレーションのみを返します。 |
+| `get_table_count` | `table_name` | レコード件数のみを返します。既定では無効です。 |
+
+各ツールの詳細は [docs/access-setup.md](docs/access-setup.md) を参照してください。
 
 ### ディレクトリ構成
 
 ```text
 src/jiin_mcp/
-  __init__.py        サーバー名とバージョン
-  config.py          環境変数による設定
-  logging_config.py  ログ設定とツール呼び出しの記録
-  server.py          サーバーの構築と起動
-  tools/system.py    接続確認用ツール
-tests/test_system.py 単体テストとMCPプロトコル経由のテスト
-scripts/start.ps1    PowerShell用の起動スクリプト
+  __init__.py           サーバー名とバージョン
+  config.py             環境変数による設定
+  logging_config.py     ログ設定とツール呼び出しの記録
+  server.py             サーバーの構築と起動
+  database/             Accessへの読み取り専用接続とメタデータ取得
+  tools/system.py       接続確認用ツール
+  tools/database.py     Access構造解析用ツール
+tests/                  単体テスト、セキュリティテスト、MCPプロトコル経由のテスト
+scripts/start.ps1       PowerShell用の起動スクリプト
+scripts/check_access.ps1 Access接続環境の診断
+docs/access-setup.md    Access接続の設定と運用手順
 ```
 
 新しいツールを追加する場合は、`src/jiin_mcp/tools/` にモジュールを作成し、`tools/__init__.py` の `register_tools` から登録します。
@@ -85,6 +100,11 @@ scripts/start.ps1    PowerShell用の起動スクリプト
 | `JIIN_MCP_PORT` | `8000` | 待ち受けポート |
 | `JIIN_MCP_PATH` | `/mcp` | MCPエンドポイントのパス |
 | `JIIN_MCP_LOG_LEVEL` | `INFO` | ログレベル |
+| `JIIN_DB_ENABLED` | `false` | Access接続を有効にするか |
+| `JIIN_DB_PATH` | 空 | 検証用 `.mdb` のローカルパス |
+| `JIIN_DB_DRIVER` | `auto` | Access ODBCドライバー。`auto` で自動検出 |
+| `JIIN_DB_TIMEOUT` | `10` | 接続・処理のタイムアウト秒数 |
+| `JIIN_DB_ALLOW_COUNTS` | `false` | レコード件数取得を許可するか |
 
 ## uvの使用方法
 
@@ -119,7 +139,7 @@ uv run jiin-mcp
 uv run --env-file .env jiin-mcp
 ```
 
-起動すると `サーバー起動 name=Jiin MCP Server version=0.1.0` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。
+起動すると `サーバー起動 name=Jiin MCP Server version=0.2.0` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。Access接続が無効でもサーバーは起動します。
 
 ## MCPサーバーの停止方法
 
@@ -148,6 +168,9 @@ uv run fastmcp list http://127.0.0.1:8000/mcp --auth none
 uv run fastmcp call http://127.0.0.1:8000/mcp ping --auth none
 uv run fastmcp call http://127.0.0.1:8000/mcp get_server_info --auth none
 uv run fastmcp call http://127.0.0.1:8000/mcp echo "message=こんにちは、善法寺です" --auth none
+uv run fastmcp call http://127.0.0.1:8000/mcp check_access_environment --auth none
+uv run fastmcp call http://127.0.0.1:8000/mcp check_database_connection --auth none
+uv run fastmcp call http://127.0.0.1:8000/mcp list_tables --auth none
 ```
 
 ### MCP Inspector
@@ -269,9 +292,9 @@ ChatGPTで登録・利用している間は、Jiin MCP Serverと `tunnel-client`
 2. プラスボタンから **Add custom MCP server**（カスタムMCPサーバーを追加）を選びます。
 3. 名前に `Jiin MCP Server` を入力します。
 4. **Connection** で **Tunnel**（トンネル）を選び、作成したトンネルを選択するか `tunnel_id` を入力します。
-5. 認証は **No authentication** を選びます。v0.1.0 のMCPサーバー自体には認証を設けておらず、外部からの経路はトンネルの認証と組織・ワークスペースの権限で保護します。
+5. 認証は **No authentication** を選びます。MCPサーバー自体には認証を設けておらず、外部からの経路はトンネルの認証と組織・ワークスペースの権限で保護します。
 6. リスク警告を確認し、**I understand and want to continue** を選びます。
-7. **Create as a plugin** を選び、`ping`、`get_server_info`、`echo` が検出されたことを確認します。
+7. **Create as a plugin** を選び、`ping`、`get_server_info`、`echo` に加えて Access 用ツールが検出されたことを確認します。
 8. 作成されたプラグインをインストールします。
 
 現在のPlugins画面では、事前にDeveloper Modeを有効にする必要はありません。
@@ -289,8 +312,11 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 | 指示 | 期待するツール | 期待する結果 |
 | --- | --- | --- |
 | Jiin MCP Serverとの接続を確認してください | `ping` | `status: ok`、`message: pong` |
-| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.1.0` |
+| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.2.0` |
 | こんにちは、善法寺です、という文字列をMCPサーバーに送信してください | `echo` | 送信した文字列 |
+| Accessに接続するための環境が整っているか確認してください | `check_access_environment` | ドライバーと準備状況 |
+| Accessデータベースに接続できるか確認してください | `check_database_connection` | `connected: true` かつ `read_only: true` |
+| テーブルの一覧を表示してください | `list_tables` | テーブル名の一覧 |
 
 ツール呼び出しの詳細を展開すると、入出力のJSONを確認できます。サーバー側のPowerShellにも `ツール呼び出し` と `ツール成功` のログが表示されます。
 
@@ -314,10 +340,14 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 | `tunnel_use_forbidden` | 有効な組織またはワークスペースが、そのトンネルのUse権限を持つか確認します。 |
 | `tunnel-client` のヘルスポートが競合する | プロファイル作成時に `--health-listen-addr 127.0.0.1:8081` などを指定します。 |
 | ChatGPTで登録できない | アカウントやワークスペースのポリシー、Lockdownなどの制限を確認します。 |
+| Accessドライバーが見つからない | `.\scripts\check_access.ps1` を実行し、Pythonとドライバーの32bit/64bitを確認します。 |
+| データベースに接続できない | `.env` の `JIIN_DB_ENABLED` と `JIIN_DB_PATH` を確認します。本番ではなく検証用コピーを指定してください。 |
+| 読み取り専用を確認できない | 書き込み可能な接続へは切り替えません。ドライバーと接続設定を確認します。 |
+| リレーションが取得できない | Access ODBC は外部キー取得に対応していないため、DAO を使います。Office/ACE のビット数を確認します。 |
 
 ## セキュリティ上の注意事項
 
-- `JIIN_MCP_HOST` は `127.0.0.1` のままにしてください。v0.1.0 のMCPサーバー自体には認証がないため、`0.0.0.0` などで待ち受けると同じネットワーク上の他の端末から接続されるおそれがあります。
+- `JIIN_MCP_HOST` は `127.0.0.1` のままにしてください。MCPサーバー自体には認証がないため、`0.0.0.0` などで待ち受けると同じネットワーク上の他の端末から接続されるおそれがあります。
 - ループバックで起動した場合、FastMCPのHost/Origin検証が有効になり、ブラウザ経由のDNSリバインディングを防ぎます。
 - 同じPC上の他のプログラムからは `127.0.0.1:8000` に接続できます。信頼できるPCで運用してください。
 - ランタイムAPIキーは最小権限にし、`.env`、ソースコード、チャット、ログに書かないでください。漏えいした場合はPlatformで無効化します。
@@ -326,4 +356,17 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 - ログにはツール名、成否、処理時間、例外の種類だけを記録し、入力内容や戻り値は記録しません。
 - 予期しない例外の詳細はクライアントに返しません。
 - `.env` と `*.mdb` はGitの管理対象外です。
+- Access接続は読み取り専用です。任意SQL、レコード内容の取得、データ更新は提供しません。
+- MCPツールからデータベースパスを指定することはできません。接続先は環境変数だけで決まります。
+- 本番データベースではなく、寺院管理ソフトを終了したあとに作成した検証用コピーを使ってください。
+- 読み取り専用接続でも `.ldb` ロックファイルが作成されることがあります。詳細は [docs/access-setup.md](docs/access-setup.md) を参照してください。
 - 将来、門徒情報などの個人情報を扱う際は、MCPサーバー側の認証・認可とアクセス制御を別途設計してください。
+
+## v0.1.0 へのロールバック
+
+```powershell
+git checkout 18941c0
+uv sync
+```
+
+作業ツリーに未コミットの変更がある場合は、先に退避してください。v0.2.0 の `.env` に追加した Access 設定は、v0.1.0 では使われません。

@@ -46,11 +46,26 @@ class ToolLoggingMiddleware(Middleware):
             )
             raise
 
-        if result.is_error:
-            logger.warning("ツール失敗 tool=%r elapsed_ms=%.1f", name, _elapsed_ms(started))
+        error_code = _result_error_code(result)
+        if result.is_error or error_code:
+            logger.warning(
+                "ツール失敗 tool=%r error_code=%s elapsed_ms=%.1f",
+                name,
+                error_code or "TOOL_ERROR",
+                _elapsed_ms(started),
+            )
         else:
             logger.info("ツール成功 tool=%r elapsed_ms=%.1f", name, _elapsed_ms(started))
         return result
+
+
+def _result_error_code(result: ToolResult) -> str | None:
+    content = result.structured_content
+    if isinstance(content, dict) and content.get("status") == "error":
+        code = content.get("error_code")
+        if isinstance(code, str) and code:
+            return code[:64]
+    return None
 
 
 def _elapsed_ms(started: float) -> float:

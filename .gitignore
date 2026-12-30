@@ -222,5 +222,22 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# 寺院管理ソフト
+# Environments
+.env.*
+!.env.example
+
+# 寺院管理ソフト / Access
 *.mdb
+*.MDB
+*.ldb
+*.LDB
+*.laccdb
+*.LACCDB
+*.bak
+*.mdw
+*.MDW
+logs/
+data/
+backups/
+schema-export/
+metadata-export/

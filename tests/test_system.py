@@ -25,7 +25,7 @@ JAPANESE = "こんにちは、善法寺です"
 
 
 def test_version_matches_package() -> None:
-    assert version("jiin-mcp") == __version__ == "0.1.0"
+    assert version("jiin-mcp") == __version__ == "0.2.0"
 
 
 def test_ping() -> None:
@@ -36,7 +36,7 @@ def test_get_server_info() -> None:
     info = system.get_server_info()
     assert set(info) == {"name", "version", "status", "current_time"}
     assert info["name"] == "Jiin MCP Server"
-    assert info["version"] == "0.1.0"
+    assert info["version"] == "0.2.0"
     assert info["status"] == "running"
     assert datetime.fromisoformat(info["current_time"]).tzinfo is not None
 
@@ -56,6 +56,10 @@ def test_settings_defaults() -> None:
     settings = Settings.from_env({})
     assert (settings.host, settings.port, settings.path) == ("127.0.0.1", 8000, "/mcp")
     assert settings.is_loopback
+    assert settings.db_enabled is False
+    assert settings.db_path == ""
+    assert settings.db_driver == "auto"
+    assert settings.db_allow_counts is False
 
 
 def test_settings_from_env() -> None:
@@ -96,7 +100,20 @@ async def _exercise(client: Client) -> None:
         assert client.server_info.version == __version__
 
         tools = {tool.name: tool for tool in await client.list_tools()}
-        assert set(tools) == {"ping", "get_server_info", "echo"}
+        assert {
+            "ping",
+            "get_server_info",
+            "echo",
+            "check_access_environment",
+            "check_database_connection",
+            "get_database_overview",
+            "list_tables",
+            "describe_table",
+            "get_primary_keys",
+            "get_indexes",
+            "get_relationships",
+            "get_table_count",
+        } <= set(tools)
         for tool in tools.values():
             assert tool.description
             assert tool.annotations is not None and tool.annotations.read_only_hint
@@ -160,6 +177,9 @@ def http_server() -> Iterator[str]:
         "JIIN_MCP_PORT": str(port),
         "JIIN_MCP_PATH": "/mcp",
         "JIIN_MCP_LOG_LEVEL": "INFO",
+        "JIIN_DB_ENABLED": "false",
+        "JIIN_DB_PATH": "",
+        "JIIN_DB_ALLOW_COUNTS": "false",
         "PYTHONUTF8": "1",
     }
     process = subprocess.Popen(

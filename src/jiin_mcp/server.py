@@ -16,9 +16,13 @@ logger = logging.getLogger(__name__)
 
 INSTRUCTIONS = (
     "Jiin MCP Server は寺院管理システム用のMCPサーバーです。"
-    "現在は接続確認用のツールのみを提供しています。"
-    "接続確認には ping、サーバーのバージョンや稼働状態の確認には get_server_info、"
-    "文字列の送受信確認には echo を使用してください。"
+    "接続確認には ping、サーバー情報には get_server_info、文字列確認には echo を使用してください。"
+    "Access接続は読み取り専用で、対象は環境変数で指定された .mdb のみです。"
+    "環境確認は check_access_environment、接続確認は check_database_connection、"
+    "構造の把握は get_database_overview、list_tables、describe_table、"
+    "get_primary_keys、get_indexes、get_relationships を使用してください。"
+    "レコード件数は get_table_count で、許可されている場合のみ取得できます。"
+    "実際のレコード内容や任意SQLは提供しません。"
 )
 
 
