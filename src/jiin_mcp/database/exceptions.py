@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 
 
-@dataclass(frozen=True)
+# contextmanager が __traceback__ を設定するため frozen にしない。
+@dataclass(eq=False)
 class DatabaseError(Exception):
     """MCP応答へ変換する、安全なデータベースエラー。"""
 

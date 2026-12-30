@@ -1,12 +1,12 @@
 # jiin-mcp-2026-12-26
 
-Jiin MCP Server v0.2.0
+Jiin MCP Server v0.3.0
 
 ## プロジェクトの目的
 
-安心寺務サービス株式会社の寺院管理ソフトを、将来的にChatGPTから検索・参照・操作できるようにするためのMCPサーバーです。
+安心寺務サービス株式会社の寺院管理ソフトを、ChatGPTから検索・参照できるようにするためのMCPサーバーです。
 
-v0.2.0 では、Microsoft Access の `.mdb` ファイルへ読み取り専用で接続し、テーブル構造などのメタデータを取得する基盤を追加しています。実際のレコード内容の検索や更新は行いません。対応するファイル形式は `.mdb` のみです。
+v0.3.0 では、許可した場合に門徒、世帯、家族構成、過去帳、年忌法要を読み取り専用で検索できます。検索は既定で無効です。データベースへの書き込みは行いません。対応するファイル形式は `.mdb` のみです。
 
 ## システム構成
 
@@ -40,8 +40,16 @@ MCPサーバーは `127.0.0.1` で待ち受けます。`tunnel-client` がOpenAI
 | `get_indexes` | `table_name` | 指定テーブルのインデックスを返します。 |
 | `get_relationships` | `table_name`、`limit`、`offset` | 確認できたリレーションのみを返します。 |
 | `get_table_count` | `table_name` | レコード件数のみを返します。既定では無効です。 |
+| `search_members` | 氏名、フリガナ、門徒ID、世帯ID など | 門徒を検索します。既定では無効です。 |
+| `get_member` | `member_id`、`include_contact_details` | 門徒の詳細を取得します。 |
+| `get_household` | `household_id`、`include_contact_details` | 世帯情報を取得します。 |
+| `list_household_members` | `household_id`、`include_deceased` | 家族構成を取得します。 |
+| `search_deceased` | 俗名、法名、命日、没年 など | 過去帳を検索します。既定では無効です。 |
+| `get_deceased` | `deceased_id` | 故人の詳細を取得します。 |
+| `search_memorial_services` | `target_year` など | 年忌法要対象者を命日から計算して検索します。 |
+| `get_memorial_schedule` | `deceased_id` | 故人の年忌法要一覧を計算します。 |
 
-各ツールの詳細は [docs/access-setup.md](docs/access-setup.md) を参照してください。
+各ツールの詳細は [docs/access-setup.md](docs/access-setup.md)、[docs/search-guide.md](docs/search-guide.md)、[docs/memorial-calculation.md](docs/memorial-calculation.md)、[docs/security.md](docs/security.md) を参照してください。
 
 ### ディレクトリ構成
 
@@ -54,6 +62,12 @@ src/jiin_mcp/
   database/             Accessへの読み取り専用接続とメタデータ取得
   tools/system.py       接続確認用ツール
   tools/database.py     Access構造解析用ツール
+  tools/members.py      門徒・世帯検索ツール
+  tools/deceased.py     過去帳検索ツール
+  tools/memorials.py    年忌法要検索ツール
+  services/             検索条件の処理と年忌法要計算
+  repositories/         門徒・世帯・過去帳のデータ取得
+  database/schema_mapping.py  テーブルとカラムの対応付け
 tests/                  単体テスト、セキュリティテスト、MCPプロトコル経由のテスト
 scripts/start.ps1       PowerShell用の起動スクリプト
 scripts/check_access.ps1 Access接続環境の診断
@@ -105,6 +119,17 @@ docs/access-setup.md    Access接続の設定と運用手順
 | `JIIN_DB_DRIVER` | `auto` | Access ODBCドライバー。`auto` で自動検出 |
 | `JIIN_DB_TIMEOUT` | `10` | 接続・処理のタイムアウト秒数 |
 | `JIIN_DB_ALLOW_COUNTS` | `false` | レコード件数取得を許可するか |
+| `JIIN_SEARCH_ENABLED` | `false` | レコード検索全体を有効にするか |
+| `JIIN_MEMBER_SEARCH_ENABLED` | `false` | 門徒・世帯検索を有効にするか |
+| `JIIN_DECEASED_SEARCH_ENABLED` | `false` | 過去帳検索を有効にするか |
+| `JIIN_MEMORIAL_SEARCH_ENABLED` | `false` | 年忌法要検索を有効にするか |
+| `JIIN_ALLOW_CONTACT_DETAILS` | `false` | 住所・電話番号の取得を許可するか |
+| `JIIN_SEARCH_DEFAULT_LIMIT` | `10` | 検索の既定取得件数 |
+| `JIIN_SEARCH_MAX_LIMIT` | `50` | 検索の最大取得件数 |
+| `JIIN_QUERY_TIMEOUT` | `10` | 検索クエリのタイムアウト秒数 |
+| `JIIN_TIMEZONE` | `Asia/Tokyo` | 日付解釈の基準タイムゾーン |
+| `JIIN_MEMORIAL_YEARS` | `1,3,7,13,17,25,33,50` | 年忌法要の回忌一覧 |
+| `JIIN_MEMORIAL_LEAP_DAY` | `review` | 2月29日命日の平年の扱い |
 
 ## uvの使用方法
 
@@ -139,7 +164,7 @@ uv run jiin-mcp
 uv run --env-file .env jiin-mcp
 ```
 
-起動すると `サーバー起動 name=Jiin MCP Server version=0.2.0` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。Access接続が無効でもサーバーは起動します。
+起動すると `サーバー起動 name=Jiin MCP Server version=0.3.0` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。Access接続や検索が無効でもサーバーは起動します。
 
 ## MCPサーバーの停止方法
 
@@ -294,7 +319,7 @@ ChatGPTで登録・利用している間は、Jiin MCP Serverと `tunnel-client`
 4. **Connection** で **Tunnel**（トンネル）を選び、作成したトンネルを選択するか `tunnel_id` を入力します。
 5. 認証は **No authentication** を選びます。MCPサーバー自体には認証を設けておらず、外部からの経路はトンネルの認証と組織・ワークスペースの権限で保護します。
 6. リスク警告を確認し、**I understand and want to continue** を選びます。
-7. **Create as a plugin** を選び、`ping`、`get_server_info`、`echo` に加えて Access 用ツールが検出されたことを確認します。
+7. **Create as a plugin** を選び、`ping`、`get_server_info`、`echo` に加えて Access 用ツールと検索ツールが検出されたことを確認します。
 8. 作成されたプラグインをインストールします。
 
 現在のPlugins画面では、事前にDeveloper Modeを有効にする必要はありません。
@@ -312,7 +337,7 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 | 指示 | 期待するツール | 期待する結果 |
 | --- | --- | --- |
 | Jiin MCP Serverとの接続を確認してください | `ping` | `status: ok`、`message: pong` |
-| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.2.0` |
+| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.3.0` |
 | こんにちは、善法寺です、という文字列をMCPサーバーに送信してください | `echo` | 送信した文字列 |
 | Accessに接続するための環境が整っているか確認してください | `check_access_environment` | ドライバーと準備状況 |
 | Accessデータベースに接続できるか確認してください | `check_database_connection` | `connected: true` かつ `read_only: true` |
@@ -356,17 +381,19 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 - ログにはツール名、成否、処理時間、例外の種類だけを記録し、入力内容や戻り値は記録しません。
 - 予期しない例外の詳細はクライアントに返しません。
 - `.env` と `*.mdb` はGitの管理対象外です。
-- Access接続は読み取り専用です。任意SQL、レコード内容の取得、データ更新は提供しません。
+- Access接続は読み取り専用です。任意SQLとデータ更新は提供しません。
+- 検索結果は ChatGPT に返されると、ローカルPCの外部へ送信されます。データベース本体がローカルでも同じです。
+- 個人情報検索は既定で無効です。有効化する前に、トンネル認証とワークスペース制限を確認してください。
 - MCPツールからデータベースパスを指定することはできません。接続先は環境変数だけで決まります。
 - 本番データベースではなく、寺院管理ソフトを終了したあとに作成した検証用コピーを使ってください。
 - 読み取り専用接続でも `.ldb` ロックファイルが作成されることがあります。詳細は [docs/access-setup.md](docs/access-setup.md) を参照してください。
 - 将来、門徒情報などの個人情報を扱う際は、MCPサーバー側の認証・認可とアクセス制御を別途設計してください。
 
-## v0.1.0 へのロールバック
+## v0.2.0 へのロールバック
 
 ```powershell
-git checkout 18941c0
+git checkout 1aba0fb
 uv sync
 ```
 
-作業ツリーに未コミットの変更がある場合は、先に退避してください。v0.2.0 の `.env` に追加した Access 設定は、v0.1.0 では使われません。
+作業ツリーに未コミットの変更がある場合は、先に退避してください。v0.3.0 の検索設定は、v0.2.0 では使われません。検索を止めるだけであれば、`.env` の検索フラグを `false` に戻してサーバーを再起動してください。

@@ -25,7 +25,7 @@ JAPANESE = "こんにちは、善法寺です"
 
 
 def test_version_matches_package() -> None:
-    assert version("jiin-mcp") == __version__ == "0.2.0"
+    assert version("jiin-mcp") == __version__ == "0.3.0"
 
 
 def test_ping() -> None:
@@ -36,7 +36,7 @@ def test_get_server_info() -> None:
     info = system.get_server_info()
     assert set(info) == {"name", "version", "status", "current_time"}
     assert info["name"] == "Jiin MCP Server"
-    assert info["version"] == "0.2.0"
+    assert info["version"] == "0.3.0"
     assert info["status"] == "running"
     assert datetime.fromisoformat(info["current_time"]).tzinfo is not None
 
@@ -60,6 +60,13 @@ def test_settings_defaults() -> None:
     assert settings.db_path == ""
     assert settings.db_driver == "auto"
     assert settings.db_allow_counts is False
+    assert settings.search_enabled is False
+    assert settings.member_search_enabled is False
+    assert settings.deceased_search_enabled is False
+    assert settings.memorial_search_enabled is False
+    assert settings.allow_contact_details is False
+    assert settings.search_default_limit == 10
+    assert settings.search_max_limit == 50
 
 
 def test_settings_from_env() -> None:
@@ -113,6 +120,14 @@ async def _exercise(client: Client) -> None:
             "get_indexes",
             "get_relationships",
             "get_table_count",
+            "search_members",
+            "get_member",
+            "get_household",
+            "list_household_members",
+            "search_deceased",
+            "get_deceased",
+            "search_memorial_services",
+            "get_memorial_schedule",
         } <= set(tools)
         for tool in tools.values():
             assert tool.description

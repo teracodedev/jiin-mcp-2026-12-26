@@ -4,6 +4,7 @@ import ipaddress
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
@@ -15,6 +16,14 @@ ALLOWED_DB_DRIVERS = (
 DEFAULT_DB_TIMEOUT = 10
 MIN_DB_TIMEOUT = 1
 MAX_DB_TIMEOUT = 120
+DEFAULT_SEARCH_LIMIT = 10
+DEFAULT_SEARCH_MAX_LIMIT = 50
+HARD_SEARCH_MAX_LIMIT = 50
+DEFAULT_SEARCH_MAX_OFFSET = 500
+DEFAULT_QUERY_TIMEOUT = 10
+DEFAULT_MEMORIAL_YEARS = (1, 3, 7, 13, 17, 25, 33, 50)
+LEAP_DAY_POLICIES = ("review", "feb28", "mar01")
+DEFAULT_TIMEZONE = "Asia/Tokyo"
 
 
 class ConfigError(ValueError):
@@ -30,6 +39,35 @@ def parse_bool(value: str, name: str) -> bool:
     raise ConfigError(f"{name} には true または false を指定してください。")
 
 
+def parse_int(value: str, name: str, minimum: int, maximum: int) -> int:
+    try:
+        parsed = int(value.strip())
+    except ValueError:
+        raise ConfigError(f"{name} には整数を指定してください。") from None
+    if not minimum <= parsed <= maximum:
+        raise ConfigError(f"{name} には {minimum}〜{maximum} の値を指定してください。")
+    return parsed
+
+
+def parse_memorial_years(value: str) -> tuple[int, ...]:
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if not parts:
+        raise ConfigError("JIIN_MEMORIAL_YEARS には1つ以上の回忌を指定してください。")
+    years: list[int] = []
+    for part in parts:
+        try:
+            year = int(part)
+        except ValueError:
+            raise ConfigError(
+                "JIIN_MEMORIAL_YEARS には整数の回忌をカンマ区切りで指定してください。"
+            ) from None
+        if year < 1 or year > 100:
+            raise ConfigError("JIIN_MEMORIAL_YEARS の回忌は 1〜100 です。")
+        if year not in years:
+            years.append(year)
+    return tuple(years)
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str = "127.0.0.1"
@@ -41,6 +79,18 @@ class Settings:
     db_driver: str = "auto"
     db_timeout: int = DEFAULT_DB_TIMEOUT
     db_allow_counts: bool = False
+    search_enabled: bool = False
+    member_search_enabled: bool = False
+    deceased_search_enabled: bool = False
+    memorial_search_enabled: bool = False
+    allow_contact_details: bool = False
+    search_default_limit: int = DEFAULT_SEARCH_LIMIT
+    search_max_limit: int = DEFAULT_SEARCH_MAX_LIMIT
+    search_max_offset: int = DEFAULT_SEARCH_MAX_OFFSET
+    query_timeout: int = DEFAULT_QUERY_TIMEOUT
+    timezone: str = DEFAULT_TIMEZONE
+    memorial_years: tuple[int, ...] = DEFAULT_MEMORIAL_YEARS
+    memorial_leap_day: str = "review"
 
     @property
     def is_loopback(self) -> bool:
@@ -50,6 +100,18 @@ class Settings:
             return ipaddress.ip_address(self.host).is_loopback
         except ValueError:
             return False
+
+    @property
+    def member_search_available(self) -> bool:
+        return self.search_enabled and self.member_search_enabled
+
+    @property
+    def deceased_search_available(self) -> bool:
+        return self.search_enabled and self.deceased_search_enabled
+
+    @property
+    def memorial_search_available(self) -> bool:
+        return self.search_enabled and self.memorial_search_enabled
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -100,6 +162,63 @@ class Settings:
             env.get("JIIN_DB_ALLOW_COUNTS", "false"), "JIIN_DB_ALLOW_COUNTS"
         )
 
+        search_enabled = parse_bool(env.get("JIIN_SEARCH_ENABLED", "false"), "JIIN_SEARCH_ENABLED")
+        member_search_enabled = parse_bool(
+            env.get("JIIN_MEMBER_SEARCH_ENABLED", "false"), "JIIN_MEMBER_SEARCH_ENABLED"
+        )
+        deceased_search_enabled = parse_bool(
+            env.get("JIIN_DECEASED_SEARCH_ENABLED", "false"), "JIIN_DECEASED_SEARCH_ENABLED"
+        )
+        memorial_search_enabled = parse_bool(
+            env.get("JIIN_MEMORIAL_SEARCH_ENABLED", "false"), "JIIN_MEMORIAL_SEARCH_ENABLED"
+        )
+        allow_contact_details = parse_bool(
+            env.get("JIIN_ALLOW_CONTACT_DETAILS", "false"), "JIIN_ALLOW_CONTACT_DETAILS"
+        )
+        search_default_limit = parse_int(
+            env.get("JIIN_SEARCH_DEFAULT_LIMIT", str(default.search_default_limit)),
+            "JIIN_SEARCH_DEFAULT_LIMIT",
+            1,
+            HARD_SEARCH_MAX_LIMIT,
+        )
+        search_max_limit = parse_int(
+            env.get("JIIN_SEARCH_MAX_LIMIT", str(default.search_max_limit)),
+            "JIIN_SEARCH_MAX_LIMIT",
+            1,
+            HARD_SEARCH_MAX_LIMIT,
+        )
+        if search_default_limit > search_max_limit:
+            raise ConfigError(
+                "JIIN_SEARCH_DEFAULT_LIMIT は JIIN_SEARCH_MAX_LIMIT 以下にしてください。"
+            )
+        search_max_offset = parse_int(
+            env.get("JIIN_SEARCH_MAX_OFFSET", str(default.search_max_offset)),
+            "JIIN_SEARCH_MAX_OFFSET",
+            0,
+            5000,
+        )
+        query_timeout = parse_int(
+            env.get("JIIN_QUERY_TIMEOUT", str(default.query_timeout)),
+            "JIIN_QUERY_TIMEOUT",
+            MIN_DB_TIMEOUT,
+            MAX_DB_TIMEOUT,
+        )
+        timezone = env.get("JIIN_TIMEZONE", default.timezone).strip() or DEFAULT_TIMEZONE
+        try:
+            ZoneInfo(timezone)
+        except ZoneInfoNotFoundError:
+            if timezone not in {"Asia/Tokyo", "Japan"}:
+                raise ConfigError(
+                    "JIIN_TIMEZONE には有効なタイムゾーンを指定してください。"
+                ) from None
+
+        memorial_years = parse_memorial_years(
+            env.get("JIIN_MEMORIAL_YEARS", ",".join(str(year) for year in DEFAULT_MEMORIAL_YEARS))
+        )
+        memorial_leap_day = env.get("JIIN_MEMORIAL_LEAP_DAY", default.memorial_leap_day).strip()
+        if memorial_leap_day not in LEAP_DAY_POLICIES:
+            raise ConfigError("JIIN_MEMORIAL_LEAP_DAY は review、feb28、mar01 のいずれかです。")
+
         return cls(
             host=host,
             port=port,
@@ -110,4 +229,16 @@ class Settings:
             db_driver=db_driver,
             db_timeout=db_timeout,
             db_allow_counts=db_allow_counts,
+            search_enabled=search_enabled,
+            member_search_enabled=member_search_enabled,
+            deceased_search_enabled=deceased_search_enabled,
+            memorial_search_enabled=memorial_search_enabled,
+            allow_contact_details=allow_contact_details,
+            search_default_limit=search_default_limit,
+            search_max_limit=search_max_limit,
+            search_max_offset=search_max_offset,
+            query_timeout=query_timeout,
+            timezone=timezone,
+            memorial_years=memorial_years,
+            memorial_leap_day=memorial_leap_day,
         )

@@ -47,6 +47,7 @@ class ToolLoggingMiddleware(Middleware):
             raise
 
         error_code = _result_error_code(result)
+        returned_count = _result_returned_count(result)
         if result.is_error or error_code:
             logger.warning(
                 "ツール失敗 tool=%r error_code=%s elapsed_ms=%.1f",
@@ -55,7 +56,12 @@ class ToolLoggingMiddleware(Middleware):
                 _elapsed_ms(started),
             )
         else:
-            logger.info("ツール成功 tool=%r elapsed_ms=%.1f", name, _elapsed_ms(started))
+            logger.info(
+                "ツール成功 tool=%r returned_count=%s elapsed_ms=%.1f",
+                name,
+                returned_count if returned_count is not None else "-",
+                _elapsed_ms(started),
+            )
         return result
 
 
@@ -65,6 +71,18 @@ def _result_error_code(result: ToolResult) -> str | None:
         code = content.get("error_code")
         if isinstance(code, str) and code:
             return code[:64]
+    return None
+
+
+def _result_returned_count(result: ToolResult) -> int | None:
+    content = result.structured_content
+    if not isinstance(content, dict) or content.get("status") != "ok":
+        return None
+    data = content.get("data")
+    if isinstance(data, dict):
+        count = data.get("returned_count")
+        if isinstance(count, int):
+            return count
     return None
 
 
