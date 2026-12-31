@@ -16,9 +16,13 @@ from jiin_mcp.database.schema_mapping import (
     LEDGER_STATUS_LABELS,
 )
 from jiin_mcp.repositories.common import (
-    address_clause,
+    address_or_postal_clause,
     as_text,
     bind_text,
+    family_address_match_sql,
+    family_has_address_sql,
+    family_has_phone_sql,
+    family_phone_match_sql,
     load_ledger_labels,
     phone_clause,
     text_clause,
@@ -28,6 +32,7 @@ from jiin_mcp.utils.normalization import (
     like_pattern,
     nfkc,
     normalize_phone,
+    normalize_postal_code,
     strip_text,
 )
 
@@ -94,22 +99,32 @@ def search_members(
         clauses_f.append(text_clause(f"f.{ident(COLUMNS.name_kana)}", match_type))
         params_f.append(bind_text(name_kana, match_type, kana=True, fold=fold))
     if address:
-        pattern = like_pattern_address(address, match_type)
-        clauses_h.append(address_clause("h", match_type))
-        params_h.append(pattern)
-        clauses_f.append(address_clause("h", match_type))
-        params_f.append(pattern)
+        address_pattern = like_pattern_address(address, match_type)
+        postal_pattern = like_pattern_postal(address, match_type)
+        clauses_h.append(address_or_postal_clause("h", match_type))
+        params_h.extend([address_pattern, postal_pattern])
+        family_address_sql = (
+            f"(({family_has_address_sql()} AND {family_address_match_sql(match_type)}) OR "
+            f"(NOT {family_has_address_sql()} AND {address_or_postal_clause('h', match_type)}))"
+        )
+        clauses_f.append(family_address_sql)
+        params_f.extend([address_pattern, postal_pattern, address_pattern, postal_pattern])
     if phone:
         digits = collapse_spaces(normalize_phone(phone))
-        pattern = digits if match_type == "exact" else like_pattern(digits, "partial")
-        phone_sql = (
+        pattern = digits if match_type == "exact" else like_pattern(digits, match_type)
+        phone_sql_h = (
             f"({phone_clause('h.' + ident(COLUMNS.phone), match_type)} OR "
             f"{phone_clause('h.' + ident(COLUMNS.mobile), match_type)})"
         )
-        clauses_h.append(phone_sql)
+        clauses_h.append(phone_sql_h)
         params_h.extend([pattern, pattern])
-        clauses_f.append(phone_sql)
-        params_f.extend([pattern, pattern])
+        family_phone_sql = (
+            f"(({family_has_phone_sql()} AND {family_phone_match_sql(match_type)}) OR "
+            f"(NOT {family_has_phone_sql()} AND NOT {family_has_address_sql()} "
+            f"AND {phone_sql_h}))"
+        )
+        clauses_f.append(family_phone_sql)
+        params_f.extend([pattern, pattern, pattern, pattern])
 
     where_h = " AND ".join(clauses_h) if clauses_h else "1 = 1"
     where_f = " AND ".join([f"f.{ident(COLUMNS.family_class)} = ?", *clauses_f])
@@ -158,23 +173,35 @@ def like_pattern_address(address: str, match_type: str) -> str:
     return like_pattern(collapse_spaces(nfkc(strip_text(address))), match_type)
 
 
-def get_member(settings: Settings, member_id: str) -> dict[str, Any] | None:
+def like_pattern_postal(address: str, match_type: str) -> str:
+    digits = collapse_spaces(normalize_postal_code(address))
+    if match_type == "exact":
+        return digits
+    return like_pattern(digits, match_type)
+
+
+def get_member(
+    settings: Settings, member_id: str, *, include_contact: bool = False
+) -> dict[str, Any] | None:
     kind, number = parse_member_id(member_id)
     labels = load_ledger_labels(settings)
     if kind == HOUSEHOLDER_ID_PREFIX:
+        contact_sql = ""
+        if include_contact:
+            contact_sql = f""",
+    h.{ident(COLUMNS.postal_code)} AS postal_code,
+    h.{ident(COLUMNS.address1)} AS address1,
+    h.{ident(COLUMNS.address2)} AS address2,
+    h.{ident(COLUMNS.address3)} AS address3,
+    h.{ident(COLUMNS.phone)} AS phone,
+    h.{ident(COLUMNS.mobile)} AS mobile"""
         sql = f"""
 SELECT
     h.{ident(COLUMNS.household_id)} AS household_id,
     h.{ident(COLUMNS.name)} AS person_name,
     h.{ident(COLUMNS.name_kana)} AS person_kana,
     h.{ident(COLUMNS.relationship)} AS relationship,
-    h.{ident(COLUMNS.ledger_class)} AS ledger_class,
-    h.{ident(COLUMNS.postal_code)} AS postal_code,
-    h.{ident(COLUMNS.address1)} AS address1,
-    h.{ident(COLUMNS.address2)} AS address2,
-    h.{ident(COLUMNS.address3)} AS address3,
-    h.{ident(COLUMNS.phone)} AS phone,
-    h.{ident(COLUMNS.mobile)} AS mobile
+    h.{ident(COLUMNS.ledger_class)} AS ledger_class{contact_sql}
 FROM {ident(HOUSEHOLD_TABLE)} AS h
 WHERE h.{ident(COLUMNS.household_id)} = ?
 """
@@ -194,7 +221,8 @@ WHERE h.{ident(COLUMNS.household_id)} = ?
             },
             labels,
         )
-        detail.update(_contact_from_row(row))
+        if include_contact:
+            detail.update(_contact_from_row(row, source="household"))
         return detail
 
     sql = f"""
@@ -205,13 +233,7 @@ SELECT
     f.{ident(COLUMNS.name_kana)} AS person_kana,
     f.{ident(COLUMNS.relationship)} AS relationship,
     f.{ident(COLUMNS.family_class)} AS family_class,
-    h.{ident(COLUMNS.ledger_class)} AS ledger_class,
-    h.{ident(COLUMNS.postal_code)} AS household_postal_code,
-    h.{ident(COLUMNS.address1)} AS household_address1,
-    h.{ident(COLUMNS.address2)} AS household_address2,
-    h.{ident(COLUMNS.address3)} AS household_address3,
-    h.{ident(COLUMNS.phone)} AS household_phone,
-    h.{ident(COLUMNS.mobile)} AS household_mobile
+    h.{ident(COLUMNS.ledger_class)} AS ledger_class
 FROM {ident(FAMILY_TABLE)} AS f
 INNER JOIN {ident(HOUSEHOLD_TABLE)} AS h
     ON f.{ident(COLUMNS.household_id)} = h.{ident(COLUMNS.household_id)}
@@ -237,25 +259,56 @@ WHERE f.{ident(COLUMNS.family_id)} = ?
         },
         labels,
     )
-    family_contact = _family_address(settings, number)
-    if family_contact:
-        detail.update(family_contact)
-        detail["contact_source"] = "family"
-    else:
-        detail.update(
-            {
-                "postal_code": as_text(row.get("household_postal_code")),
-                "address": _join_address(
-                    row.get("household_address1"),
-                    row.get("household_address2"),
-                    row.get("household_address3"),
-                ),
-                "phone": as_text(row.get("household_phone")),
-                "mobile": as_text(row.get("household_mobile")),
-                "contact_source": "household",
-            }
-        )
+    if include_contact:
+        detail.update(_family_contact(settings, number, int(row["household_id"])))
     return detail
+
+
+def _family_contact(settings: Settings, family_id: int, household_id: int) -> dict[str, Any]:
+    family_row = _family_address(settings, family_id)
+    household_row = _household_contact(settings, household_id)
+    family_has_address = _has_address(family_row)
+    family_has_phone = _has_phone(family_row)
+    household = household_row or {}
+
+    if family_has_address:
+        address_source = "family"
+        address_row = family_row or {}
+    else:
+        address_source = "household" if household_row else "unknown"
+        address_row = household
+
+    if family_has_phone:
+        phone_source = "family"
+        phone_row = family_row or {}
+    elif family_has_address:
+        # 個別住所がある家族は別居の可能性があるため、戸主電話を本人連絡先にしない。
+        phone_source = "unknown"
+        phone_row = {}
+    else:
+        phone_source = "household" if household_row else "unknown"
+        phone_row = household
+
+    if address_source == "family" or phone_source == "family":
+        contact_source = "family"
+    elif address_source == "household" or phone_source == "household":
+        contact_source = "household"
+    else:
+        contact_source = "unknown"
+
+    return {
+        "postal_code": as_text(address_row.get("postal_code")),
+        "address": _join_address(
+            address_row.get("address1"),
+            address_row.get("address2"),
+            address_row.get("address3"),
+        ),
+        "phone": as_text(phone_row.get("phone")),
+        "mobile": as_text(phone_row.get("mobile")),
+        "contact_source": contact_source,
+        "address_source": address_source,
+        "phone_source": phone_source,
+    }
 
 
 def _family_address(settings: Settings, family_id: int) -> dict[str, Any] | None:
@@ -272,19 +325,45 @@ SELECT
 FROM {ident(FAMILY_ADDRESS_TABLE)}
 WHERE {ident(COLUMNS.family_id)} = ?
 """
-    row = fetch_one(settings, sql, (family_id,))
-    if row is None:
-        return None
-    return _contact_from_row(row)
+    return fetch_one(settings, sql, (family_id,))
 
 
-def _contact_from_row(row: dict[str, Any]) -> dict[str, Any]:
+def _household_contact(settings: Settings, household_id: int) -> dict[str, Any] | None:
+    sql = f"""
+SELECT
+    h.{ident(COLUMNS.postal_code)} AS postal_code,
+    h.{ident(COLUMNS.address1)} AS address1,
+    h.{ident(COLUMNS.address2)} AS address2,
+    h.{ident(COLUMNS.address3)} AS address3,
+    h.{ident(COLUMNS.phone)} AS phone,
+    h.{ident(COLUMNS.mobile)} AS mobile
+FROM {ident(HOUSEHOLD_TABLE)} AS h
+WHERE h.{ident(COLUMNS.household_id)} = ?
+"""
+    return fetch_one(settings, sql, (household_id,))
+
+
+def _has_address(row: dict[str, Any] | None) -> bool:
+    if not row:
+        return False
+    return any(as_text(row.get(key)) for key in ("postal_code", "address1", "address2", "address3"))
+
+
+def _has_phone(row: dict[str, Any] | None) -> bool:
+    if not row:
+        return False
+    return any(as_text(row.get(key)) for key in ("phone", "mobile"))
+
+
+def _contact_from_row(row: dict[str, Any], *, source: str) -> dict[str, Any]:
     return {
         "postal_code": as_text(row.get("postal_code")),
         "address": _join_address(row.get("address1"), row.get("address2"), row.get("address3")),
         "phone": as_text(row.get("phone")),
         "mobile": as_text(row.get("mobile")),
-        "contact_source": "household",
+        "contact_source": source,
+        "address_source": source,
+        "phone_source": source,
     }
 
 

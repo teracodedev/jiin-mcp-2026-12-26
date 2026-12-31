@@ -29,6 +29,10 @@ def search_memorial_services(
     offset: Annotated[
         int | None, Field(description="取得開始位置。0から始まります。", ge=0)
     ] = None,
+    cursor: Annotated[
+        str | None,
+        Field(description="続きを取得するための位置。next_cursor を渡します。", max_length=64),
+    ] = None,
 ) -> dict[str, Any]:
     """指定年の年忌法要対象者を、過去帳の命日から計算して検索します。
 
@@ -48,6 +52,7 @@ def search_memorial_services(
                 deceased_id=deceased_id,
                 limit=limit,
                 offset=offset,
+                cursor=cursor,
             )
         )
 

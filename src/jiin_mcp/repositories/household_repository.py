@@ -20,19 +20,24 @@ from jiin_mcp.repositories.common import as_text, load_ledger_labels
 from jiin_mcp.repositories.member_repository import format_member_id
 
 
-def get_household(settings: Settings, household_id: int) -> dict[str, Any] | None:
-    sql = f"""
-SELECT
-    h.{ident(COLUMNS.household_id)} AS household_id,
-    h.{ident(COLUMNS.name)} AS householder_name,
-    h.{ident(COLUMNS.name_kana)} AS householder_kana,
-    h.{ident(COLUMNS.ledger_class)} AS ledger_class,
+def get_household(
+    settings: Settings, household_id: int, *, include_contact: bool = False
+) -> dict[str, Any] | None:
+    contact_sql = ""
+    if include_contact:
+        contact_sql = f""",
     h.{ident(COLUMNS.postal_code)} AS postal_code,
     h.{ident(COLUMNS.address1)} AS address1,
     h.{ident(COLUMNS.address2)} AS address2,
     h.{ident(COLUMNS.address3)} AS address3,
     h.{ident(COLUMNS.phone)} AS phone,
-    h.{ident(COLUMNS.mobile)} AS mobile
+    h.{ident(COLUMNS.mobile)} AS mobile"""
+    sql = f"""
+SELECT
+    h.{ident(COLUMNS.household_id)} AS household_id,
+    h.{ident(COLUMNS.name)} AS householder_name,
+    h.{ident(COLUMNS.name_kana)} AS householder_kana,
+    h.{ident(COLUMNS.ledger_class)} AS ledger_class{contact_sql}
 FROM {ident(HOUSEHOLD_TABLE)} AS h
 WHERE h.{ident(COLUMNS.household_id)} = ?
 """
@@ -46,12 +51,7 @@ WHERE h.{ident(COLUMNS.household_id)} = ?
         status = labels.get(int(ledger), LEDGER_STATUS_LABELS.get(int(ledger)))
     living = _count_family(settings, household_id, FAMILY_CLASS_LIVING)
     deceased = _count_family(settings, household_id, FAMILY_CLASS_DECEASED)
-    address_parts = [
-        str(part).strip()
-        for part in (row.get("address1"), row.get("address2"), row.get("address3"))
-        if part is not None and str(part).strip()
-    ]
-    return {
+    result = {
         "household_id": str(int(row["household_id"])),
         "householder_id": format_member_id(HOUSEHOLDER_ID_PREFIX, int(row["household_id"])),
         "householder_name": as_text(row.get("householder_name")),
@@ -60,11 +60,22 @@ WHERE h.{ident(COLUMNS.household_id)} = ?
         "membership_status": status,
         "family_count": living + 1,
         "deceased_count": deceased,
-        "postal_code": as_text(row.get("postal_code")),
-        "address": "".join(address_parts) if address_parts else None,
-        "phone": as_text(row.get("phone")),
-        "mobile": as_text(row.get("mobile")),
     }
+    if include_contact:
+        address_parts = [
+            str(part).strip()
+            for part in (row.get("address1"), row.get("address2"), row.get("address3"))
+            if part is not None and str(part).strip()
+        ]
+        result.update(
+            {
+                "postal_code": as_text(row.get("postal_code")),
+                "address": "".join(address_parts) if address_parts else None,
+                "phone": as_text(row.get("phone")),
+                "mobile": as_text(row.get("mobile")),
+            }
+        )
+    return result
 
 
 def list_household_members(
@@ -75,7 +86,7 @@ def list_household_members(
     limit: int,
     offset: int,
 ) -> list[dict[str, Any]] | None:
-    household = get_household(settings, household_id)
+    household = get_household(settings, household_id, include_contact=False)
     if household is None:
         return None
     members: list[dict[str, Any]] = [
@@ -106,7 +117,10 @@ ORDER BY f.{ident(COLUMNS.family_class)}, f.{ident(COLUMNS.family_id)}
 """
     rows = fetch_all(settings, sql, (household_id, *classes))
     for row in rows:
-        family_class = int(row.get("family_class") or 0)
+        family_class_raw = row.get("family_class")
+        if family_class_raw is None:
+            continue
+        family_class = int(family_class_raw)
         members.append(
             {
                 "member_id": format_member_id(FAMILY_ID_PREFIX, int(row["family_id"])),

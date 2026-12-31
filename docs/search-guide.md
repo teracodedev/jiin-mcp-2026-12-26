@@ -1,6 +1,6 @@
 # 検索機能の使い方
 
-この文書は Jiin MCP Server v0.3.0 の読み取り専用検索について説明します。例に出す氏名・法名・住所・電話番号はすべて架空です。
+この文書は Jiin MCP Server v0.3.1 の読み取り専用検索について説明します。例に出す氏名・法名・住所・電話番号はすべて架空です。
 
 ## 用語
 
@@ -50,10 +50,38 @@ JIIN_ALLOW_CONTACT_DETAILS=true
 | `list_household_members` | `household_id`, `include_deceased`, `limit`, `offset` | 家族構成 |
 | `search_deceased` | 俗名、法名、命日、没年、月、日、期間など | 過去帳検索。条件必須 |
 | `get_deceased` | `deceased_id` | 故人詳細 |
-| `search_memorial_services` | `target_year` 必須。月、日、回忌、世帯ID、故人ID | 年忌法要対象者 |
+| `search_memorial_services` | `target_year` 必須。月、日、回忌、世帯ID、故人ID、`cursor` | 年忌法要対象者 |
 | `get_memorial_schedule` | `deceased_id`, `from_year`, `to_year` | 年忌法要一覧 |
 
-一覧検索では住所と電話番号の全文を返しません。詳細で連絡先を返すには、`JIIN_ALLOW_CONTACT_DETAILS=true` かつ `include_contact_details=true` が必要です。
+一覧検索では住所と電話番号の全文を返しません。詳細で連絡先を返すには、`JIIN_ALLOW_CONTACT_DETAILS=true` かつ `include_contact_details=true` が必要です。この条件を満たさない場合、住所・電話番号はデータベースからも取得しません。
+
+## 住所と電話番号
+
+門徒検索は、戸主テーブルの連絡先と、家族住所テーブルの個別連絡先の両方を対象にします。
+
+- 家族に個別の住所がある場合は、その住所で検索します。戸主住所だけではその家族を返しません。
+- 家族に個別の電話がある場合は、その電話で検索します。
+- 個別連絡先がなく、個別住所もない家族は、同居とみなして戸主の連絡先で検索します。
+- 個別住所がある家族には、戸主の電話番号を本人の電話として割り当てません。
+- 詳細取得では `contact_source`、`address_source`、`phone_source` で `household` / `family` / `unknown` を区別します。
+
+電話番号の前方一致は部分一致ではありません。ハイフンの有無と全角数字は吸収します。
+
+## 命日の期間検索
+
+命日は、日時型カラムと和暦の元号・年・月・日の両方に対応します。日時型がある場合はそれを優先します。日時型がなく和暦が揃っている場合は、元号マスターから西暦の命日を復元します。
+
+期間の開始日と終了日は両端を含みます。日時型に時刻が含まれていても、日付単位で判定します。没年だけ、月日だけ、不正な日付は、架空の月日を補いません。
+
+## ページネーション
+
+- `returned_count`: 今回返した件数
+- `limit`: 今回の最大件数
+- `offset`: 取得開始位置
+- `has_more`: 続きがあるか
+- `next_offset` / `next_cursor`: 続きの取得位置
+
+年忌法要検索は内部で候補を分割取得します。`offset` の上限に達しても、`next_cursor` で続きを取得できます。全件を確認し終えていない場合に `has_more=false` とはしません。途中終了した場合は `truncated=true` になります。結果0件と途中終了は区別します。
 
 ## 使用例
 

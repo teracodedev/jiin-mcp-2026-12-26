@@ -141,6 +141,42 @@ def schedule_for(
     return items
 
 
+def occurrence_matches_period(
+    occurrence: MemorialOccurrence,
+    target_month: int | None,
+    target_day: int | None,
+) -> bool:
+    """年忌基準日が指定の月・日に一致するか。命日の月日は使わない。"""
+    if target_month is None and target_day is None:
+        return True
+    if occurrence.memorial_date is None:
+        return False
+    memorial = date.fromisoformat(occurrence.memorial_date)
+    month_ok = target_month is None or memorial.month == target_month
+    day_ok = target_day is None or memorial.day == target_day
+    return month_ok and day_ok
+
+
+def leap_day_review_relevant(
+    death: date | None,
+    target_year: int,
+    leap_day_policy: str,
+    target_month: int | None,
+    target_day: int | None,
+) -> bool:
+    if death is None or leap_day_policy != "review":
+        return False
+    if death.month != 2 or death.day != 29 or isleap(target_year):
+        return False
+    if target_month is None and target_day is None:
+        return False
+    if target_month in {None, 2, 3}:
+        if target_day is None:
+            return True
+        return target_day in {1, 28, 29}
+    return False
+
+
 def period_label(target_year: int, current_year: int) -> str:
     if target_year < current_year:
         return "past"

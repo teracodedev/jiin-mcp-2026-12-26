@@ -25,7 +25,7 @@ JAPANESE = "こんにちは、善法寺です"
 
 
 def test_version_matches_package() -> None:
-    assert version("jiin-mcp") == __version__ == "0.3.0"
+    assert version("jiin-mcp") == __version__ == "0.3.1"
 
 
 def test_ping() -> None:
@@ -36,7 +36,7 @@ def test_get_server_info() -> None:
     info = system.get_server_info()
     assert set(info) == {"name", "version", "status", "current_time"}
     assert info["name"] == "Jiin MCP Server"
-    assert info["version"] == "0.3.0"
+    assert info["version"] == "0.3.1"
     assert info["status"] == "running"
     assert datetime.fromisoformat(info["current_time"]).tzinfo is not None
 
@@ -72,14 +72,14 @@ def test_settings_defaults() -> None:
 def test_settings_from_env() -> None:
     settings = Settings.from_env(
         {
-            "JIIN_MCP_HOST": "0.0.0.0",
+            "JIIN_MCP_HOST": "localhost",
             "JIIN_MCP_PORT": "9000",
             "JIIN_MCP_PATH": "/test",
             "JIIN_MCP_LOG_LEVEL": "debug",
         }
     )
-    assert settings == Settings(host="0.0.0.0", port=9000, path="/test", log_level="DEBUG")
-    assert not settings.is_loopback
+    assert settings == Settings(host="localhost", port=9000, path="/test", log_level="DEBUG")
+    assert settings.is_loopback
 
 
 @pytest.mark.parametrize(

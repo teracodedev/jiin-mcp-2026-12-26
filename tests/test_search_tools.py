@@ -102,7 +102,9 @@ def test_duplicate_names_are_distinguished_by_id(monkeypatch: pytest.MonkeyPatch
 def test_contact_details_require_server_permission(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(member_service, "verify_search_mapping", lambda settings: None)
     monkeypatch.setattr(
-        member_service.member_repository, "get_member", lambda settings, member_id: MEMBER
+        member_service.member_repository,
+        "get_member",
+        lambda settings, member_id, **kwargs: MEMBER,
     )
     denied = None
     try:
@@ -136,7 +138,7 @@ def test_household_and_family(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         member_service.household_repository,
         "get_household",
-        lambda settings, household_id: {
+        lambda settings, household_id, **kwargs: {
             "household_id": "1",
             "householder_id": "H1",
             "householder_name": "山田太郎",
@@ -221,6 +223,11 @@ def test_memorial_search_uses_calculated_source(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(
         memorial_service.deceased_repository,
         "search_deceased",
+        lambda settings, **kwargs: [DECEASED],
+    )
+    monkeypatch.setattr(
+        memorial_service.deceased_repository,
+        "fetch_deceased_batch",
         lambda settings, **kwargs: [DECEASED],
     )
     result = memorial_service.search_memorial_services(

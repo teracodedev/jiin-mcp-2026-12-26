@@ -97,7 +97,7 @@ def get_member(
     include_contact = require_contact_permission(settings, include_contact_details)
     _ready(settings)
     try:
-        row = member_repository.get_member(settings, member_v)
+        row = member_repository.get_member(settings, member_v, include_contact=include_contact)
     except DatabaseError as exc:
         raise from_database_error(exc) from None
     if row is None:
@@ -110,6 +110,9 @@ def get_member(
                 "address": row.get("address"),
                 "phone": row.get("phone"),
                 "mobile": row.get("mobile"),
+                "contact_source": row.get("contact_source"),
+                "address_source": row.get("address_source"),
+                "phone_source": row.get("phone_source"),
             }
         )
     return result
@@ -127,7 +130,9 @@ def get_household(
     include_contact = require_contact_permission(settings, include_contact_details)
     _ready(settings)
     try:
-        row = household_repository.get_household(settings, household_v)
+        row = household_repository.get_household(
+            settings, household_v, include_contact=include_contact
+        )
     except DatabaseError as exc:
         raise from_database_error(exc) from None
     if row is None:

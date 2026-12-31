@@ -65,9 +65,8 @@ def main() -> None:
 
     configure_logging(settings.log_level)
     if not settings.is_loopback:
-        logger.warning(
-            "ループバック以外のホストで待ち受けます。外部から接続できる可能性があります。"
-        )
+        logger.error("ループバック以外のホストでは待ち受けできません。")
+        sys.exit(2)
 
     mcp = create_server()
     try:
@@ -78,6 +77,7 @@ def main() -> None:
             path=settings.path,
             log_level="warning",
             show_banner=False,
+            host_origin_protection="auto",
         )
     except KeyboardInterrupt:
         pass

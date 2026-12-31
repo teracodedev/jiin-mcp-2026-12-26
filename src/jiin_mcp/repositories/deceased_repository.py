@@ -58,6 +58,9 @@ def search_deceased(
     limit: int,
     offset: int,
     death_years: list[int] | None = None,
+    after_household_id: int | None = None,
+    after_family_id: int | None = None,
+    extra_row: bool = True,
 ) -> list[dict[str, Any]]:
     fold = match_type != "exact"
     clauses = [f"f.{ident(COLUMNS.family_class)} = ?"]
@@ -94,10 +97,7 @@ def search_deceased(
         f"IIF(f.{ident(COLUMNS.death_date)} IS NOT NULL, Day(f.{ident(COLUMNS.death_date)}), "
         f"f.{ident(COLUMNS.death_day)})"
     )
-    date_expr = (
-        f"IIF(f.{ident(COLUMNS.death_date)} IS NOT NULL, "
-        f"DateValue(f.{ident(COLUMNS.death_date)}), NULL)"
-    )
+    date_expr = _effective_death_date_sql()
     if death_date is not None:
         clauses.append(
             f"(({date_expr} = ?) OR (f.{ident(COLUMNS.death_date)} IS NULL AND {year_expr} = ? "
@@ -110,6 +110,12 @@ def search_deceased(
     if death_date_to is not None:
         clauses.append(f"({date_expr} IS NOT NULL AND {date_expr} <= ?)")
         params.append(death_date_to)
+    if after_household_id is not None and after_family_id is not None:
+        clauses.append(
+            f"(f.{ident(COLUMNS.household_id)} > ? OR "
+            f"(f.{ident(COLUMNS.household_id)} = ? AND f.{ident(COLUMNS.family_id)} > ?))"
+        )
+        params.extend([after_household_id, after_household_id, after_family_id])
     if death_year is not None:
         clauses.append(f"({year_expr} = ?)")
         params.append(death_year)
@@ -124,7 +130,7 @@ def search_deceased(
         clauses.append(f"({day_expr} = ?)")
         params.append(death_day)
 
-    fetch_n = offset + limit + 1
+    fetch_n = offset + limit + (1 if extra_row else 0)
     sql = f"""
 SELECT TOP {int(fetch_n)}
     f.{ident(COLUMNS.family_id)} AS family_id,
@@ -155,7 +161,87 @@ ORDER BY f.{ident(COLUMNS.household_id)}, f.{ident(COLUMNS.family_id)}
     raw_rows = fetch_all(settings, sql, params)
     era_starts = load_era_starts(settings)
     converted = [_to_deceased(row, era_starts) for row in raw_rows]
-    return converted[offset : offset + limit + 1]
+    verified = [
+        item
+        for item in converted
+        if _matches_requested_dates(
+            item,
+            death_date=death_date,
+            death_date_from=death_date_from,
+            death_date_to=death_date_to,
+        )
+    ]
+    end = offset + limit + (1 if extra_row else 0)
+    return verified[offset:end]
+
+
+def fetch_deceased_batch(
+    settings: Settings,
+    *,
+    batch_size: int,
+    deceased_id: str | None = None,
+    household_id: int | None = None,
+    death_years: list[int] | None = None,
+    after_household_id: int | None = None,
+    after_family_id: int | None = None,
+) -> list[dict[str, Any]]:
+    return search_deceased(
+        settings,
+        secular_name=None,
+        secular_name_kana=None,
+        dharma_name=None,
+        dharma_name_kana=None,
+        deceased_id=deceased_id,
+        household_id=household_id,
+        death_date=None,
+        death_date_from=None,
+        death_date_to=None,
+        death_year=None,
+        death_month=None,
+        death_day=None,
+        match_type="exact",
+        limit=batch_size,
+        offset=0,
+        death_years=death_years,
+        after_household_id=after_household_id,
+        after_family_id=after_family_id,
+        extra_row=False,
+    )
+
+
+def _effective_death_date_sql() -> str:
+    stored = f"f.{ident(COLUMNS.death_date)}"
+    year_sql = f"(e.{ident(COLUMNS.era_start_year)} + f.{ident(COLUMNS.death_year_era)} - 1)"
+    serial = f"DateSerial({year_sql}, f.{ident(COLUMNS.death_month)}, f.{ident(COLUMNS.death_day)})"
+    wareki_complete = (
+        f"{stored} IS NULL AND e.{ident(COLUMNS.era_start_year)} IS NOT NULL "
+        f"AND f.{ident(COLUMNS.death_year_era)} IS NOT NULL "
+        f"AND f.{ident(COLUMNS.death_month)} IS NOT NULL "
+        f"AND f.{ident(COLUMNS.death_day)} IS NOT NULL "
+        f"AND Month({serial}) = f.{ident(COLUMNS.death_month)} "
+        f"AND Day({serial}) = f.{ident(COLUMNS.death_day)}"
+    )
+    return f"IIF({stored} IS NOT NULL, DateValue({stored}), IIF({wareki_complete}, {serial}, NULL))"
+
+
+def _matches_requested_dates(
+    item: dict[str, Any],
+    *,
+    death_date: date | None,
+    death_date_from: date | None,
+    death_date_to: date | None,
+) -> bool:
+    if death_date is None and death_date_from is None and death_date_to is None:
+        return True
+    raw = item.get("death_date")
+    if not raw:
+        return False
+    parsed = date.fromisoformat(str(raw))
+    if death_date is not None and parsed != death_date:
+        return False
+    in_from = death_date_from is None or parsed >= death_date_from
+    in_to = death_date_to is None or parsed <= death_date_to
+    return in_from and in_to
 
 
 def get_deceased(settings: Settings, deceased_id: str) -> dict[str, Any] | None:

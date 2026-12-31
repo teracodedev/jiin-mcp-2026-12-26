@@ -6,7 +6,12 @@ from typing import Any
 
 from jiin_mcp.config import Settings
 from jiin_mcp.database.query import fetch_all, ident
-from jiin_mcp.database.schema_mapping import COLUMNS, ERA_TABLE, LEDGER_CLASS_TABLE
+from jiin_mcp.database.schema_mapping import (
+    COLUMNS,
+    ERA_TABLE,
+    FAMILY_ADDRESS_TABLE,
+    LEDGER_CLASS_TABLE,
+)
 from jiin_mcp.utils.dates import reconstruct_death_date
 from jiin_mcp.utils.normalization import (
     collapse_spaces,
@@ -93,6 +98,65 @@ def address_clause(alias: str, match_type: str = "partial") -> str:
     ]
     joined = "(" + " & ".join(parts) + ")"
     return _compare(_remove_tokens(joined, _SPACE_TOKENS), match_type)
+
+
+def postal_clause(alias: str, match_type: str = "partial") -> str:
+    expr = _remove_tokens(
+        _non_null(f"{alias}.{ident(COLUMNS.postal_code)}"),
+        (*_HYPHEN_TOKENS, *_SPACE_TOKENS),
+    )
+    return _compare(expr, match_type)
+
+
+def address_or_postal_clause(alias: str, match_type: str = "partial") -> str:
+    return f"({address_clause(alias, match_type)} OR {postal_clause(alias, match_type)})"
+
+
+def nonempty_clause(column_sql: str) -> str:
+    return f"({_non_null(column_sql)} <> '')"
+
+
+def family_has_address_sql() -> str:
+    fields = (
+        COLUMNS.postal_code,
+        COLUMNS.address1,
+        COLUMNS.address2,
+        COLUMNS.address3,
+    )
+    nonempty = " OR ".join(nonempty_clause(f"fa.{ident(column)}") for column in fields)
+    return (
+        f"EXISTS (SELECT 1 FROM {ident(FAMILY_ADDRESS_TABLE)} AS fa "
+        f"WHERE fa.{ident(COLUMNS.family_id)} = f.{ident(COLUMNS.family_id)} AND ({nonempty}))"
+    )
+
+
+def family_has_phone_sql() -> str:
+    nonempty = " OR ".join(
+        nonempty_clause(f"fa.{ident(column)}") for column in (COLUMNS.phone, COLUMNS.mobile)
+    )
+    return (
+        f"EXISTS (SELECT 1 FROM {ident(FAMILY_ADDRESS_TABLE)} AS fa "
+        f"WHERE fa.{ident(COLUMNS.family_id)} = f.{ident(COLUMNS.family_id)} AND ({nonempty}))"
+    )
+
+
+def family_address_match_sql(match_type: str) -> str:
+    return (
+        f"EXISTS (SELECT 1 FROM {ident(FAMILY_ADDRESS_TABLE)} AS fa "
+        f"WHERE fa.{ident(COLUMNS.family_id)} = f.{ident(COLUMNS.family_id)} "
+        f"AND {address_or_postal_clause('fa', match_type)})"
+    )
+
+
+def family_phone_match_sql(match_type: str) -> str:
+    phone_sql = (
+        f"({phone_clause('fa.' + ident(COLUMNS.phone), match_type)} OR "
+        f"{phone_clause('fa.' + ident(COLUMNS.mobile), match_type)})"
+    )
+    return (
+        f"EXISTS (SELECT 1 FROM {ident(FAMILY_ADDRESS_TABLE)} AS fa "
+        f"WHERE fa.{ident(COLUMNS.family_id)} = f.{ident(COLUMNS.family_id)} AND {phone_sql})"
+    )
 
 
 def death_info(row: dict[str, Any], era_starts: dict[int, int]) -> dict[str, Any]:

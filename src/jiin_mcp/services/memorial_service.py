@@ -5,14 +5,16 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from jiin_mcp.config import Settings
+from jiin_mcp.config import INTERNAL_MEMORIAL_BATCH_SIZE, Settings
 from jiin_mcp.database.exceptions import DatabaseError
 from jiin_mcp.database.mapping_check import verify_search_mapping
 from jiin_mcp.errors import AppError, app_error, from_database_error
 from jiin_mcp.repositories import deceased_repository
 from jiin_mcp.services.memorial_calculator import (
     death_years_for_target,
+    leap_day_review_relevant,
     occurrence_for,
+    occurrence_matches_period,
     period_label,
     schedule_for,
 )
@@ -40,6 +42,7 @@ def search_memorial_services(
     deceased_id: str | None = None,
     limit: int | None = None,
     offset: int | None = None,
+    cursor: str | None = None,
 ) -> dict[str, Any]:
     require_memorial_search(settings)
     year_v = optional_year(target_year)
@@ -60,84 +63,98 @@ def search_memorial_services(
         except ValueError:
             raise app_error("INVALID_SEARCH_CONDITION", "deceased_id が不正です。") from None
     limit_n = normalize_limit(settings, limit)
-    offset_n = normalize_offset(settings, offset)
+    cursor_v = optional_text(cursor, "cursor")
+    offset_n = 0 if cursor_v else normalize_offset(settings, offset)
+    after = _parse_cursor(cursor_v) if cursor_v else None
     mapping = death_years_for_target(year_v, years)
     death_years = sorted(set(mapping.values()))
     _ready(settings)
+
+    today = today_in_timezone(settings.timezone)
+    year_to_kai = {death_year: kai for kai, death_year in mapping.items()}
+    page: list[dict[str, Any]] = []
+    review_items: list[dict[str, Any]] = []
+    review_count = 0
+    match_index = 0
+    last_key: tuple[int, int] | None = None
+    passed_cursor = after is None
+    truncated = False
+    incomplete_reason = None
+    exhausted = False
+
     try:
-        rows = deceased_repository.search_deceased(
-            settings,
-            secular_name=None,
-            secular_name_kana=None,
-            dharma_name=None,
-            dharma_name_kana=None,
-            deceased_id=deceased_v,
-            household_id=household_v,
-            death_date=None,
-            death_date_from=None,
-            death_date_to=None,
-            death_year=None,
-            death_month=month_v,
-            death_day=day_v,
-            match_type="exact",
-            limit=2000,
-            offset=0,
-            death_years=death_years,
-        )
+        while True:
+            rows = deceased_repository.fetch_deceased_batch(
+                settings,
+                batch_size=INTERNAL_MEMORIAL_BATCH_SIZE,
+                deceased_id=deceased_v,
+                household_id=household_v,
+                death_years=death_years,
+                after_household_id=None if last_key is None else last_key[0],
+                after_family_id=None if last_key is None else last_key[1],
+            )
+            if not rows:
+                exhausted = True
+                break
+            for row in rows:
+                family_id = deceased_repository.parse_deceased_id(str(row["deceased_id"]))
+                household_n = int(row["household_id"])
+                last_key = (household_n, family_id)
+                item, review = _evaluate_row(
+                    settings,
+                    row,
+                    year_v,
+                    month_v,
+                    day_v,
+                    year_to_kai,
+                    today,
+                )
+                if review is not None:
+                    review_count += 1
+                    if len(review_items) < limit_n:
+                        review_items.append(review)
+                if item is None:
+                    continue
+                if not passed_cursor:
+                    if after is not None and (household_n, family_id) <= after:
+                        continue
+                    passed_cursor = True
+                if cursor_v is None and match_index < offset_n:
+                    match_index += 1
+                    continue
+                if len(page) <= limit_n:
+                    page.append(item)
+                match_index += 1
+            if len(rows) < INTERNAL_MEMORIAL_BATCH_SIZE:
+                exhausted = True
+                break
     except DatabaseError as exc:
         raise from_database_error(exc) from None
 
-    today = today_in_timezone(settings.timezone)
-    memorials: list[dict[str, Any]] = []
-    year_to_kai = {death_year: kai for kai, death_year in mapping.items()}
-    for row in rows:
-        death_year = row.get("death_year")
-        if death_year not in year_to_kai:
-            continue
-        kai = year_to_kai[int(death_year)]
-        death = date.fromisoformat(row["death_date"]) if row.get("death_date") else None
-        if death is not None and death > today:
-            continue
-        occurrence = occurrence_for(
-            death, int(death_year) if death_year else None, kai, settings.memorial_leap_day
-        )
-        if occurrence is None or occurrence.target_year != year_v:
-            continue
-        if month_v is not None and death is not None and death.month != month_v:
-            continue
-        if day_v is not None and death is not None and death.day != day_v:
-            continue
-        if month_v is not None and death is None:
-            continue
-        item = {
-            "deceased_id": row["deceased_id"],
-            "secular_name": row.get("secular_name"),
-            "dharma_name": row.get("dharma_name"),
-            "death_date": row.get("death_date"),
-            "death_year": row.get("death_year"),
-            "age_at_death": row.get("age_at_death"),
-            "household_id": row.get("household_id"),
-            "memorial_year": occurrence.memorial_year,
-            "memorial_name": occurrence.memorial_name,
-            "memorial_date": occurrence.memorial_date,
-            "date_status": occurrence.date_status,
-            "source": "calculated",
-            "reservation_status": None,
-            "memorial_notice_excluded": row.get("memorial_notice_excluded"),
-        }
-        if settings.member_search_enabled:
-            item["householder_name"] = row.get("householder_name")
-        memorials.append(item)
-
-    page = memorials[offset_n : offset_n + limit_n + 1]
     has_more = len(page) > limit_n
     sliced = page[:limit_n]
+    if not exhausted:
+        truncated = True
+        incomplete_reason = "SCAN_INCOMPLETE"
+        has_more = True
+    next_offset = None
+    next_cursor = None
+    if has_more and sliced:
+        next_offset = offset_n + len(sliced)
+        last = sliced[-1]
+        next_cursor = f"{last['household_id']}:{last['deceased_id']}"
     return {
         "target_year": year_v,
         "returned_count": len(sliced),
         "limit": limit_n,
         "offset": offset_n,
         "has_more": has_more,
+        "next_offset": next_offset,
+        "next_cursor": next_cursor,
+        "truncated": truncated,
+        "incomplete_reason": incomplete_reason,
+        "needs_review_count": review_count,
+        "needs_review": review_items,
         "memorials": sliced,
         "note": "結果は命日に基づく年忌法要の対象者です。法要の予約や実施状況は含みません。",
     }
@@ -202,6 +219,75 @@ def get_memorial_schedule(
         "schedule": schedule,
         "note": "一覧は命日に基づく計算結果です。実際の法要実施日ではありません。",
     }
+
+
+def _evaluate_row(
+    settings: Settings,
+    row: dict[str, Any],
+    target_year: int,
+    month_v: int | None,
+    day_v: int | None,
+    year_to_kai: dict[int, int],
+    today: date,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    death_year = row.get("death_year")
+    if death_year not in year_to_kai:
+        return None, None
+    kai = year_to_kai[int(death_year)]
+    death = date.fromisoformat(row["death_date"]) if row.get("death_date") else None
+    if death is not None and death > today:
+        return None, None
+    occurrence = occurrence_for(
+        death, int(death_year) if death_year else None, kai, settings.memorial_leap_day
+    )
+    if occurrence is None or occurrence.target_year != target_year:
+        return None, None
+    item = {
+        "deceased_id": row["deceased_id"],
+        "secular_name": row.get("secular_name"),
+        "dharma_name": row.get("dharma_name"),
+        "death_date": row.get("death_date"),
+        "death_year": row.get("death_year"),
+        "age_at_death": row.get("age_at_death"),
+        "household_id": row.get("household_id"),
+        "memorial_year": occurrence.memorial_year,
+        "memorial_name": occurrence.memorial_name,
+        "memorial_date": occurrence.memorial_date,
+        "date_status": occurrence.date_status,
+        "source": "calculated",
+        "reservation_status": None,
+        "memorial_notice_excluded": row.get("memorial_notice_excluded"),
+    }
+    if settings.member_search_enabled:
+        item["householder_name"] = row.get("householder_name")
+
+    review = None
+    if leap_day_review_relevant(death, target_year, settings.memorial_leap_day, month_v, day_v):
+        review = dict(item)
+        if month_v is not None or day_v is not None:
+            return None, review
+
+    if month_v is None and day_v is None:
+        if death is None and occurrence.date_status == "year_only":
+            return item, None
+        return item, None
+    if death is None:
+        return None, None
+    if occurrence_matches_period(occurrence, month_v, day_v):
+        return item, review
+    return None, review
+
+
+def _parse_cursor(cursor: str) -> tuple[int, int]:
+    try:
+        household_text, deceased_text = cursor.split(":", 1)
+        household_id = int(household_text)
+        family_id = deceased_repository.parse_deceased_id(deceased_text)
+    except ValueError:
+        raise app_error("INVALID_SEARCH_CONDITION", "cursor が不正です。") from None
+    if household_id < 1:
+        raise app_error("INVALID_SEARCH_CONDITION", "cursor が不正です。")
+    return household_id, family_id
 
 
 def _ready(settings: Settings) -> None:

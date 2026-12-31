@@ -2,6 +2,7 @@
 
 import ipaddress
 import os
+import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -24,6 +25,8 @@ DEFAULT_QUERY_TIMEOUT = 10
 DEFAULT_MEMORIAL_YEARS = (1, 3, 7, 13, 17, 25, 33, 50)
 LEAP_DAY_POLICIES = ("review", "feb28", "mar01")
 DEFAULT_TIMEZONE = "Asia/Tokyo"
+ALLOWED_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+INTERNAL_MEMORIAL_BATCH_SIZE = 100
 
 
 class ConfigError(ValueError):
@@ -47,6 +50,50 @@ def parse_int(value: str, name: str, minimum: int, maximum: int) -> int:
     if not minimum <= parsed <= maximum:
         raise ConfigError(f"{name} には {minimum}〜{maximum} の値を指定してください。")
     return parsed
+
+
+def validate_bind_host(host: str) -> str:
+    """ループバック以外の待ち受けを拒否する。名前解決で外部へ向かう設定も拒否する。"""
+    normalized = host.strip()
+    if not normalized:
+        raise ConfigError("JIIN_MCP_HOST を空にすることはできません。")
+    lowered = normalized.lower()
+    if lowered == "localhost":
+        _assert_localhost_is_loopback()
+        return "localhost"
+    candidate = (
+        normalized[1:-1] if normalized.startswith("[") and normalized.endswith("]") else normalized
+    )
+    try:
+        address = ipaddress.ip_address(candidate)
+    except ValueError:
+        raise ConfigError(
+            "JIIN_MCP_HOST には 127.0.0.1、localhost、::1 のいずれかを指定してください。"
+        ) from None
+    if address == ipaddress.ip_address("127.0.0.1"):
+        return "127.0.0.1"
+    if address == ipaddress.ip_address("::1"):
+        return "::1"
+    raise ConfigError("JIIN_MCP_HOST には 127.0.0.1、localhost、::1 のいずれかを指定してください。")
+
+
+def _assert_localhost_is_loopback() -> None:
+    try:
+        results = socket.getaddrinfo("localhost", None)
+    except OSError:
+        raise ConfigError("localhost の名前解決に失敗したため起動を中止しました。") from None
+    if not results:
+        raise ConfigError("localhost の名前解決に失敗したため起動を中止しました。")
+    for item in results:
+        resolved = item[4][0]
+        try:
+            address = ipaddress.ip_address(resolved)
+        except ValueError:
+            raise ConfigError(
+                "localhost がループバック以外を指しているため起動を中止しました。"
+            ) from None
+        if not address.is_loopback:
+            raise ConfigError("localhost がループバック以外を指しているため起動を中止しました。")
 
 
 def parse_memorial_years(value: str) -> tuple[int, ...]:
@@ -94,12 +141,11 @@ class Settings:
 
     @property
     def is_loopback(self) -> bool:
-        if self.host == "localhost":
-            return True
         try:
-            return ipaddress.ip_address(self.host).is_loopback
-        except ValueError:
+            validate_bind_host(self.host)
+        except ConfigError:
             return False
+        return True
 
     @property
     def member_search_available(self) -> bool:
@@ -118,9 +164,7 @@ class Settings:
         env = os.environ if env is None else env
         default = cls()
 
-        host = env.get("JIIN_MCP_HOST", default.host).strip()
-        if not host:
-            raise ConfigError("JIIN_MCP_HOST を空にすることはできません。")
+        host = validate_bind_host(env.get("JIIN_MCP_HOST", default.host))
 
         raw_port = env.get("JIIN_MCP_PORT", str(default.port)).strip()
         try:
