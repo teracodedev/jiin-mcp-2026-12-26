@@ -1,12 +1,12 @@
 # jiin-mcp-2026-12-26
 
-Jiin MCP Server v0.4.0
+Jiin MCP Server v0.5.0
 
 ## プロジェクトの目的
 
 安心寺務サービス株式会社の寺院管理ソフトを、ChatGPTから検索・参照できるようにするためのMCPサーバーです。
 
-v0.4.0 では、許可した場合に入出金、護持会費、墓地、墓地管理費、統計を読み取り専用で参照できます。金銭情報と統計は既定で無効です。入金記録がないことだけで未納とは判定しません。データベースへの書き込みは行いません。対応するファイル形式は `.mdb` のみです。
+v0.5.0 では、許可した場合に入出金、護持会費、墓地、墓地管理費、統計を読み取り専用で参照できます。加えて、変更案の作成とローカル承認による登録・更新を実装しています。`.env.example` は本番 `.mdb` の読み取りと、`production` モードの承認付き書き込みを有効にした例です。入金記録がないことだけで未納とは判定しません。対応するファイル形式は `.mdb` のみです。検索接続は読み取り専用のままです。
 
 ## システム構成
 
@@ -19,7 +19,7 @@ tunnel-client（Windows PC）
   ↓ http://127.0.0.1:8000/mcp
 Jiin MCP Server（同じWindows PC上のFastMCP）
   ↓
-Accessデータベース（.mdb、読み取り専用）
+Accessデータベース（.mdb。検索は読み取り専用、書き込みは承認後の専用接続）
 ```
 
 MCPサーバーは `127.0.0.1` で待ち受けます。`tunnel-client` がOpenAIへ外向きに接続するため、ルーターのポート開放や固定IPアドレスは不要です。
@@ -62,8 +62,22 @@ MCPサーバーは `127.0.0.1` で待ち受けます。`tunnel-client` がOpenAI
 | `get_deceased_statistics` | `metric` | 過去帳の統計を返します。享年不明を0歳にしません。 |
 | `get_cemetery_statistics` | `metric` | 墓地の統計を返します。空き区画数は推測しません。 |
 | `get_financial_statistics` | `year_from`、`year_to` | 入出金を集計します。宗教法人全体の決算ではありません。 |
+| `get_write_capabilities` | なし | 書き込みモードと利用可能な変更操作を返します。 |
+| `get_change_request` | `request_id` | 変更要求の状態とプレビューを返します。 |
+| `list_change_requests` | `status`、`operation_type`、`limit`、`cursor` | 変更要求一覧を返します。個人情報は最小限です。 |
+| `cancel_change_request` | `request_id` | 承認待ちの変更要求を取り消します。 |
+| `prepare_create_household` | 氏名など | 世帯登録案を作成します。Accessは変更しません。 |
+| `prepare_update_household` | `household_id` と更新項目 | 世帯変更案を作成します。 |
+| `prepare_create_family_member` | `household_id`、氏名など | 家族追加案を作成します。 |
+| `prepare_update_family_member` | `member_id` と更新項目 | 家族変更案を作成します。 |
+| `prepare_register_deceased` | 世帯ID、俗名、命日など | 過去帳登録案を作成します。 |
+| `prepare_update_deceased` | `deceased_id` と修正項目 | 過去帳修正案を作成します。命日変更時は年忌影響を表示します。 |
+| `prepare_register_payment` | 世帯ID、費目、入金日、金額、年度 | 入金登録案を作成します。 |
+| `prepare_correct_payment` | `transaction_id` | 入金訂正のプレビューのみ作成します。 |
+| `prepare_create_cemetery_plot` | 世帯ID、墓場所IDなど | 墓地登録案を作成します。 |
+| `prepare_update_cemetery_plot` | `cemetery_id` と更新項目 | 墓地変更案を作成します。 |
 
-各ツールの詳細は [docs/access-setup.md](docs/access-setup.md)、[docs/search-guide.md](docs/search-guide.md)、[docs/memorial-calculation.md](docs/memorial-calculation.md)、[docs/security.md](docs/security.md)、[docs/financial-guide.md](docs/financial-guide.md)、[docs/membership-fees.md](docs/membership-fees.md)、[docs/cemetery.md](docs/cemetery.md)、[docs/statistics.md](docs/statistics.md)、[docs/payment-rules.md](docs/payment-rules.md) を参照してください。
+各ツールの詳細は [docs/access-setup.md](docs/access-setup.md)、[docs/search-guide.md](docs/search-guide.md)、[docs/memorial-calculation.md](docs/memorial-calculation.md)、[docs/security.md](docs/security.md)、[docs/financial-guide.md](docs/financial-guide.md)、[docs/membership-fees.md](docs/membership-fees.md)、[docs/cemetery.md](docs/cemetery.md)、[docs/statistics.md](docs/statistics.md)、[docs/payment-rules.md](docs/payment-rules.md)、[docs/write-guide.md](docs/write-guide.md)、[docs/approval-guide.md](docs/approval-guide.md)、[docs/backup-and-restore.md](docs/backup-and-restore.md)、[docs/transaction-management.md](docs/transaction-management.md)、[docs/write-compatibility.md](docs/write-compatibility.md)、[docs/recovery-guide.md](docs/recovery-guide.md) を参照してください。
 
 ### ディレクトリ構成
 
@@ -83,6 +97,14 @@ src/jiin_mcp/
   tools/membership_fees.py 護持会費ツール
   tools/cemetery.py     墓地・墓地管理費ツール
   tools/statistics.py   統計ツール
+  tools/change_requests.py 変更要求管理ツール
+  tools/household_changes.py 世帯変更案ツール
+  tools/family_changes.py 家族変更案ツール
+  tools/deceased_changes.py 過去帳変更案ツール
+  tools/payment_changes.py 入金変更案ツール
+  tools/cemetery_changes.py 墓地変更案ツール
+  cli/approve.py        ローカル承認CLI
+  database/write_connection.py 書き込み専用接続
   services/             検索条件の処理、納付判定、統計集計
   repositories/         門徒・世帯・過去帳・入出金・墓地のデータ取得
   utils/money.py        金額計算
@@ -128,6 +150,8 @@ docs/access-setup.md    Access接続の設定と運用手順
    Copy-Item .env.example .env
    ```
 
+   Windows のパスは `JIIN_DB_PATH` や `JIIN_BACKUP_DIRECTORY` のように単一引用符で囲んでください。引用しないと `.env` の読み込みが途中で止まり、後半の書き込みフラグが無効のままになります。
+
 | 環境変数 | 既定値 | 説明 |
 | --- | --- | --- |
 | `JIIN_MCP_HOST` | `127.0.0.1` | 待ち受けホスト。`127.0.0.1`、`localhost`、`::1` 以外は起動しません |
@@ -135,7 +159,7 @@ docs/access-setup.md    Access接続の設定と運用手順
 | `JIIN_MCP_PATH` | `/mcp` | MCPエンドポイントのパス |
 | `JIIN_MCP_LOG_LEVEL` | `INFO` | ログレベル |
 | `JIIN_DB_ENABLED` | `false` | Access接続を有効にするか |
-| `JIIN_DB_PATH` | 空 | 検証用 `.mdb` のローカルパス |
+| `JIIN_DB_PATH` | 空 | 参照する `.mdb` のローカルパス |
 | `JIIN_DB_DRIVER` | `auto` | Access ODBCドライバー。`auto` で自動検出 |
 | `JIIN_DB_TIMEOUT` | `10` | 接続・処理のタイムアウト秒数 |
 | `JIIN_DB_ALLOW_COUNTS` | `false` | レコード件数取得を許可するか |
@@ -162,6 +186,16 @@ docs/access-setup.md    Access接続の設定と運用手順
 | `JIIN_MEMBERSHIP_FEE_CATEGORY_IDS` | 空 | 護持会費の費目ID。カンマ区切り |
 | `JIIN_CEMETERY_FEE_CATEGORY_IDS` | 空 | 墓地管理費の費目ID。カンマ区切り |
 | `JIIN_STATISTICS_MAX_YEARS` | `30` | 統計の最大対象年数 |
+| `JIIN_WRITE_ENABLED` | `false` | 書き込み機能全体 |
+| `JIIN_WRITE_MODE` | `disabled` | `disabled` / `preview` / `test` / `production` |
+| `JIIN_TEST_DB_PATH` | 空 | 検証用 `.mdb`。本番ファイルと同一であってはなりません |
+| `JIIN_WRITE_APPROVAL_MODE` | `local` | 承認方式。現在は local のみ |
+| `JIIN_WRITE_REQUEST_TTL_SECONDS` | `600` | 変更要求の有効期限秒 |
+| `JIIN_BACKUP_ENABLED` | `true` | 書き込み前バックアップ |
+| `JIIN_BACKUP_DIRECTORY` | 空 | バックアップ保存先 |
+| `JIIN_AUDIT_ENABLED` | `true` | 監査ログ |
+| `JIIN_AUDIT_DIRECTORY` | 空 | 監査ログ保存先 |
+| `JIIN_HOUSEHOLD_UPDATE_ENABLED` など | `false` | 個別の登録・更新機能 |
 
 ## uvの使用方法
 
@@ -196,7 +230,7 @@ uv run jiin-mcp
 uv run --env-file .env jiin-mcp
 ```
 
-起動すると `サーバー起動 name=Jiin MCP Server version=0.4.0` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。Access接続や検索が無効でもサーバーは起動します。`JIIN_MCP_HOST` がループバック以外の場合は起動を中止します。
+起動すると `サーバー起動 name=Jiin MCP Server version=0.5.0` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。Access接続や検索が無効でもサーバーは起動します。`JIIN_MCP_HOST` がループバック以外の場合は起動を中止します。
 
 ## MCPサーバーの停止方法
 
@@ -369,7 +403,8 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 | 指示 | 期待するツール | 期待する結果 |
 | --- | --- | --- |
 | Jiin MCP Serverとの接続を確認してください | `ping` | `status: ok`、`message: pong` |
-| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.4.0` |
+| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.5.0` |
+| 現在利用できる登録機能を教えてください | `get_write_capabilities` | 書き込みモードと制限事項 |
 | こんにちは、善法寺です、という文字列をMCPサーバーに送信してください | `echo` | 送信した文字列 |
 | Accessに接続するための環境が整っているか確認してください | `check_access_environment` | ドライバーと準備状況 |
 | Accessデータベースに接続できるか確認してください | `check_database_connection` | `connected: true` かつ `read_only: true` |
@@ -401,7 +436,7 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 | `tunnel-client` のヘルスポートが競合する | プロファイル作成時に `--health-listen-addr 127.0.0.1:8081` などを指定します。 |
 | ChatGPTで登録できない | アカウントやワークスペースのポリシー、Lockdownなどの制限を確認します。 |
 | Accessドライバーが見つからない | `.\scripts\check_access.ps1` を実行し、Pythonとドライバーの32bit/64bitを確認します。 |
-| データベースに接続できない | `.env` の `JIIN_DB_ENABLED` と `JIIN_DB_PATH` を確認します。本番ではなく検証用コピーを指定してください。 |
+| データベースに接続できない | `.env` の `JIIN_DB_ENABLED` と `JIIN_DB_PATH` を確認します。 |
 | 読み取り専用を確認できない | 書き込み可能な接続へは切り替えません。ドライバーと接続設定を確認します。 |
 | リレーションが取得できない | Access ODBC は外部キー取得に対応していないため、DAO を使います。Office/ACE のビット数を確認します。 |
 
@@ -417,15 +452,41 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 - ログにはツール名、成否、処理時間、例外の種類だけを記録し、入力内容や戻り値は記録しません。
 - 予期しない例外の詳細はクライアントに返しません。
 - `.env` と `*.mdb` はGitの管理対象外です。
-- Access接続は読み取り専用です。任意SQLとデータ更新は提供しません。
+- 読み取り専用接続は維持しています。任意SQLは提供しません。
+- コード上の既定値では書き込みは無効です。`.env.example` は本番読み書きを有効にした例です。
+- 変更案の作成だけではデータベースを更新しません。
+- 確定はローカル承認CLIでのみ行います。MCP引数の確認フラグだけでは承認しません。
+- `production` モードでは `JIIN_DB_PATH` へ書き込みます。既存ソフトとの整合性は未確認です。
 - 検索結果は ChatGPT に返されると、ローカルPCの外部へ送信されます。データベース本体がローカルでも同じです。
 - 個人情報検索は既定で無効です。有効化する前に、トンネル認証とワークスペース制限を確認してください。
 - MCPツールからデータベースパスを指定することはできません。接続先は環境変数だけで決まります。
-- 本番データベースではなく、寺院管理ソフトを終了したあとに作成した検証用コピーを使ってください。
+- 本番へ書き込む場合は、寺院管理ソフトとの同時更新とバックアップを確認してください。
 - 読み取り専用接続でも `.ldb` ロックファイルが作成されることがあります。詳細は [docs/access-setup.md](docs/access-setup.md) を参照してください。
 - 連絡先を返さない場合、サーバーは住所・電話番号をデータベースから取得しません。
 - 金銭情報を ChatGPT に返すと、ローカルPCの外部へ送信されます。個人別の納付情報は初期状態で無効のままにしてください。
 - MCPサーバー自体に利用者認証はありません。ループバックであることだけを理由に、利用者本人と判断しないでください。
+
+## v0.4.0 からの更新
+
+1. 稼働中のサーバーを止める必要がある場合は、利用者が停止します。
+2. ソースを v0.5.0 に更新し、`uv sync` を実行します。
+3. `.env` は自動では上書きしません。本番の読み書きを使う場合は `.env.example` を確認し、必要な値を `.env` に反映します。
+4. `.\scripts\start.ps1` で再起動します。
+5. ChatGPT の Plugins で Refresh し、`get_server_info` が `0.5.0` を返すことを確認します。
+6. 書き込みは変更案の作成と `jiin-approve` のローカル承認のあとで実行されます。
+
+既存の読み取り専用ツール、引数、読み取り専用接続は維持しています。
+
+## ローカル承認
+
+プロジェクトのディレクトリで実行します。CLI はカレントディレクトリの `.env` を読み込みます。`request-id` は `list` で表示された値に置き換えてください。
+
+```powershell
+uv run jiin-approve list
+uv run jiin-approve show request-id
+uv run jiin-approve approve request-id
+uv run jiin-approve reject request-id
+```
 
 ## v0.3.1 からの更新
 
@@ -437,6 +498,15 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 6. Secure MCP Tunnel の再起動は、トンネル設定を変えていない限り不要です。
 
 既存の20ツール、引数、環境変数、読み取り専用接続は維持しています。
+
+## v0.4.0 へのロールバック
+
+```powershell
+git checkout e8c3c90
+uv sync
+```
+
+プログラムを戻しても、データベースの内容は戻りません。データ復旧はバックアップからの独立作業です。
 
 ## v0.3.1 へのロールバック
 

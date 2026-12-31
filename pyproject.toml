@@ -1,6 +1,6 @@
 [project]
 name = "jiin-mcp"
-version = "0.4.0"
+version = "0.5.0"
 description = "寺院管理システム用MCPサーバー（Jiin MCP Server）"
 readme = "README.md"
 license = "Apache-2.0"
@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 jiin-mcp = "jiin_mcp.server:main"
+jiin-approve = "jiin_mcp.cli.approve:main"
 
 [dependency-groups]
 dev = [
@@ -36,6 +37,9 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "ANN"]
 # pyodbc と DAO のCOMオブジェクトは動的型のため Any を許容する。
 "src/jiin_mcp/database/*.py" = ["ANN401"]
 "src/jiin_mcp/repositories/*.py" = ["ANN401"]
+"src/jiin_mcp/storage/*.py" = ["ANN401"]
+"src/jiin_mcp/services/*.py" = ["ANN401"]
+"src/jiin_mcp/cli/*.py" = ["ANN401"]
 "src/jiin_mcp/tools/database.py" = ["ANN401"]
 "tests/*.py" = ["ANN401"]
 

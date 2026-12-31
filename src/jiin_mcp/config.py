@@ -5,6 +5,7 @@ import os
 import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
@@ -30,10 +31,43 @@ INTERNAL_MEMORIAL_BATCH_SIZE = 100
 DEFAULT_STATISTICS_MAX_YEARS = 30
 MAX_STATISTICS_MAX_YEARS = 50
 MAX_CATEGORY_IDS = 20
+WRITE_MODES = ("disabled", "preview", "test", "production")
+WRITE_APPROVAL_MODES = ("local",)
+DEFAULT_WRITE_REQUEST_TTL_SECONDS = 600
+MIN_WRITE_REQUEST_TTL_SECONDS = 60
+MAX_WRITE_REQUEST_TTL_SECONDS = 86400
+DEFAULT_WRITE_REQUEST_RETENTION_DAYS = 30
+MAX_WRITE_PENDING_REQUESTS = 50
+DEFAULT_WRITE_MAX_CONCURRENCY = 1
 
 
 class ConfigError(ValueError):
     """設定値が不正な場合のエラー。"""
+
+
+def load_env_file(path: Path | None = None, *, override: bool = False) -> Path | None:
+    """カレントディレクトリの `.env` を読み込む。既存の環境変数は上書きしない。"""
+    env_path = path if path is not None else Path.cwd() / ".env"
+    if not env_path.is_file():
+        return None
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[7:].strip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            continue
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        if override or key not in os.environ:
+            os.environ[key] = value
+    return env_path
 
 
 def parse_bool(value: str, name: str) -> bool:
@@ -182,6 +216,30 @@ class Settings:
     membership_fee_category_ids: tuple[int, ...] = ()
     cemetery_fee_category_ids: tuple[int, ...] = ()
     statistics_max_years: int = DEFAULT_STATISTICS_MAX_YEARS
+    write_enabled: bool = False
+    write_mode: str = "disabled"
+    test_db_path: str = ""
+    write_approval_mode: str = "local"
+    write_request_ttl_seconds: int = DEFAULT_WRITE_REQUEST_TTL_SECONDS
+    write_request_retention_days: int = DEFAULT_WRITE_REQUEST_RETENTION_DAYS
+    backup_enabled: bool = True
+    backup_directory: str = ""
+    audit_enabled: bool = True
+    audit_directory: str = ""
+    write_store_directory: str = ""
+    member_create_enabled: bool = False
+    member_update_enabled: bool = False
+    household_create_enabled: bool = False
+    household_update_enabled: bool = False
+    family_create_enabled: bool = False
+    family_update_enabled: bool = False
+    deceased_create_enabled: bool = False
+    deceased_update_enabled: bool = False
+    payment_create_enabled: bool = False
+    payment_correction_enabled: bool = False
+    cemetery_create_enabled: bool = False
+    cemetery_update_enabled: bool = False
+    write_max_concurrency: int = DEFAULT_WRITE_MAX_CONCURRENCY
 
     @property
     def is_loopback(self) -> bool:
@@ -238,6 +296,14 @@ class Settings:
     @property
     def unpaid_details_available(self) -> bool:
         return self.unpaid_details_enabled
+
+    @property
+    def write_preview_available(self) -> bool:
+        return self.write_enabled and self.write_mode in {"preview", "test", "production"}
+
+    @property
+    def write_execute_available(self) -> bool:
+        return self.write_enabled and self.write_mode in {"test", "production"}
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -388,6 +454,85 @@ class Settings:
             MAX_STATISTICS_MAX_YEARS,
         )
 
+        write_enabled = parse_bool(env.get("JIIN_WRITE_ENABLED", "false"), "JIIN_WRITE_ENABLED")
+        write_mode = env.get("JIIN_WRITE_MODE", default.write_mode).strip().lower() or "disabled"
+        if write_mode not in WRITE_MODES:
+            raise ConfigError(
+                "JIIN_WRITE_MODE は disabled、preview、test、production のいずれかです。"
+            )
+        test_db_path = env.get("JIIN_TEST_DB_PATH", default.test_db_path).strip()
+        write_approval_mode = (
+            env.get("JIIN_WRITE_APPROVAL_MODE", default.write_approval_mode).strip().lower()
+            or "local"
+        )
+        if write_approval_mode not in WRITE_APPROVAL_MODES:
+            raise ConfigError("JIIN_WRITE_APPROVAL_MODE は local のみ指定できます。")
+        write_request_ttl_seconds = parse_int(
+            env.get("JIIN_WRITE_REQUEST_TTL_SECONDS", str(default.write_request_ttl_seconds)),
+            "JIIN_WRITE_REQUEST_TTL_SECONDS",
+            MIN_WRITE_REQUEST_TTL_SECONDS,
+            MAX_WRITE_REQUEST_TTL_SECONDS,
+        )
+        write_request_retention_days = parse_int(
+            env.get(
+                "JIIN_WRITE_REQUEST_RETENTION_DAYS",
+                str(default.write_request_retention_days),
+            ),
+            "JIIN_WRITE_REQUEST_RETENTION_DAYS",
+            1,
+            365,
+        )
+        backup_enabled = parse_bool(env.get("JIIN_BACKUP_ENABLED", "true"), "JIIN_BACKUP_ENABLED")
+        backup_directory = env.get("JIIN_BACKUP_DIRECTORY", default.backup_directory).strip()
+        audit_enabled = parse_bool(env.get("JIIN_AUDIT_ENABLED", "true"), "JIIN_AUDIT_ENABLED")
+        audit_directory = env.get("JIIN_AUDIT_DIRECTORY", default.audit_directory).strip()
+        write_store_directory = env.get(
+            "JIIN_WRITE_STORE_DIRECTORY", default.write_store_directory
+        ).strip()
+        member_create_enabled = parse_bool(
+            env.get("JIIN_MEMBER_CREATE_ENABLED", "false"), "JIIN_MEMBER_CREATE_ENABLED"
+        )
+        member_update_enabled = parse_bool(
+            env.get("JIIN_MEMBER_UPDATE_ENABLED", "false"), "JIIN_MEMBER_UPDATE_ENABLED"
+        )
+        household_create_enabled = parse_bool(
+            env.get("JIIN_HOUSEHOLD_CREATE_ENABLED", "false"), "JIIN_HOUSEHOLD_CREATE_ENABLED"
+        )
+        household_update_enabled = parse_bool(
+            env.get("JIIN_HOUSEHOLD_UPDATE_ENABLED", "false"), "JIIN_HOUSEHOLD_UPDATE_ENABLED"
+        )
+        family_create_enabled = parse_bool(
+            env.get("JIIN_FAMILY_CREATE_ENABLED", "false"), "JIIN_FAMILY_CREATE_ENABLED"
+        )
+        family_update_enabled = parse_bool(
+            env.get("JIIN_FAMILY_UPDATE_ENABLED", "false"), "JIIN_FAMILY_UPDATE_ENABLED"
+        )
+        deceased_create_enabled = parse_bool(
+            env.get("JIIN_DECEASED_CREATE_ENABLED", "false"), "JIIN_DECEASED_CREATE_ENABLED"
+        )
+        deceased_update_enabled = parse_bool(
+            env.get("JIIN_DECEASED_UPDATE_ENABLED", "false"), "JIIN_DECEASED_UPDATE_ENABLED"
+        )
+        payment_create_enabled = parse_bool(
+            env.get("JIIN_PAYMENT_CREATE_ENABLED", "false"), "JIIN_PAYMENT_CREATE_ENABLED"
+        )
+        payment_correction_enabled = parse_bool(
+            env.get("JIIN_PAYMENT_CORRECTION_ENABLED", "false"),
+            "JIIN_PAYMENT_CORRECTION_ENABLED",
+        )
+        cemetery_create_enabled = parse_bool(
+            env.get("JIIN_CEMETERY_CREATE_ENABLED", "false"), "JIIN_CEMETERY_CREATE_ENABLED"
+        )
+        cemetery_update_enabled = parse_bool(
+            env.get("JIIN_CEMETERY_UPDATE_ENABLED", "false"), "JIIN_CEMETERY_UPDATE_ENABLED"
+        )
+        write_max_concurrency = parse_int(
+            env.get("JIIN_WRITE_MAX_CONCURRENCY", str(default.write_max_concurrency)),
+            "JIIN_WRITE_MAX_CONCURRENCY",
+            1,
+            1,
+        )
+
         return cls(
             host=host,
             port=port,
@@ -422,4 +567,28 @@ class Settings:
             membership_fee_category_ids=membership_fee_category_ids,
             cemetery_fee_category_ids=cemetery_fee_category_ids,
             statistics_max_years=statistics_max_years,
+            write_enabled=write_enabled,
+            write_mode=write_mode,
+            test_db_path=test_db_path,
+            write_approval_mode=write_approval_mode,
+            write_request_ttl_seconds=write_request_ttl_seconds,
+            write_request_retention_days=write_request_retention_days,
+            backup_enabled=backup_enabled,
+            backup_directory=backup_directory,
+            audit_enabled=audit_enabled,
+            audit_directory=audit_directory,
+            write_store_directory=write_store_directory,
+            member_create_enabled=member_create_enabled,
+            member_update_enabled=member_update_enabled,
+            household_create_enabled=household_create_enabled,
+            household_update_enabled=household_update_enabled,
+            family_create_enabled=family_create_enabled,
+            family_update_enabled=family_update_enabled,
+            deceased_create_enabled=deceased_create_enabled,
+            deceased_update_enabled=deceased_update_enabled,
+            payment_create_enabled=payment_create_enabled,
+            payment_correction_enabled=payment_correction_enabled,
+            cemetery_create_enabled=cemetery_create_enabled,
+            cemetery_update_enabled=cemetery_update_enabled,
+            write_max_concurrency=write_max_concurrency,
         )

@@ -113,10 +113,30 @@ def test_tools_cannot_change_database_target() -> None:
 
 
 def test_no_write_tools() -> None:
+    write_tools = {
+        "cancel_change_request",
+        "prepare_create_household",
+        "prepare_update_household",
+        "prepare_create_family_member",
+        "prepare_update_family_member",
+        "prepare_register_deceased",
+        "prepare_update_deceased",
+        "prepare_register_payment",
+        "prepare_correct_payment",
+        "prepare_create_cemetery_plot",
+        "prepare_update_cemetery_plot",
+    }
+
     async def run() -> None:
         async with Client(create_server()) as client:
+            names = {tool.name for tool in await client.list_tools()}
+            assert "approve_change_request" not in names
+            assert "execute_sql" not in names
             for tool in await client.list_tools():
                 assert tool.annotations is not None
-                assert tool.annotations.read_only_hint is True
+                if tool.name in write_tools:
+                    assert tool.annotations.read_only_hint is False
+                else:
+                    assert tool.annotations.read_only_hint is True
 
     asyncio.run(run())

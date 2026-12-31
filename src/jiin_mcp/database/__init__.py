@@ -1,1 +1,1 @@
-"""Microsoft Access（.mdb）への読み取り専用アクセス。"""
+"""Microsoft Access（.mdb）へのアクセス。読み取り専用接続が既定。"""

@@ -8,13 +8,14 @@ import time
 from collections.abc import Iterator
 from datetime import datetime
 from importlib.metadata import version
+from pathlib import Path
 
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 from jiin_mcp import SERVER_NAME, __version__
-from jiin_mcp.config import ConfigError, Settings
+from jiin_mcp.config import ConfigError, Settings, load_env_file
 from jiin_mcp.server import create_server
 from jiin_mcp.tools import system
 
@@ -25,7 +26,7 @@ JAPANESE = "こんにちは、善法寺です"
 
 
 def test_version_matches_package() -> None:
-    assert version("jiin-mcp") == __version__ == "0.4.0"
+    assert version("jiin-mcp") == __version__ == "0.5.0"
 
 
 def test_ping() -> None:
@@ -34,10 +35,19 @@ def test_ping() -> None:
 
 def test_get_server_info() -> None:
     info = system.get_server_info()
-    assert set(info) == {"name", "version", "status", "current_time"}
+    assert set(info) == {
+        "name",
+        "version",
+        "status",
+        "current_time",
+        "write_enabled",
+        "write_mode",
+    }
     assert info["name"] == "Jiin MCP Server"
-    assert info["version"] == "0.4.0"
+    assert info["version"] == "0.5.0"
     assert info["status"] == "running"
+    assert info["write_enabled"] is False
+    assert info["write_mode"] == "disabled"
     assert datetime.fromisoformat(info["current_time"]).tzinfo is not None
 
 
@@ -78,6 +88,22 @@ def test_settings_defaults() -> None:
     assert settings.fiscal_year_start_month is None
     assert settings.membership_fee_category_ids == ()
     assert settings.cemetery_fee_category_ids == ()
+
+
+def test_load_env_file_sets_missing_values_and_keeps_existing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "JIIN_WRITE_STORE_DIRECTORY='C:\\store path'\nJIIN_WRITE_MODE=production\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("JIIN_WRITE_STORE_DIRECTORY", raising=False)
+    monkeypatch.setenv("JIIN_WRITE_MODE", "preview")
+    loaded = load_env_file(env_file)
+    assert loaded == env_file
+    assert os.environ["JIIN_WRITE_STORE_DIRECTORY"] == "C:\\store path"
+    assert os.environ["JIIN_WRITE_MODE"] == "preview"
 
 
 def test_settings_from_env() -> None:
@@ -139,10 +165,39 @@ async def _exercise(client: Client) -> None:
             "get_deceased",
             "search_memorial_services",
             "get_memorial_schedule",
+            "get_write_capabilities",
+            "prepare_update_household",
         } <= set(tools)
+        read_only_names = {
+            "ping",
+            "get_server_info",
+            "echo",
+            "check_access_environment",
+            "check_database_connection",
+            "get_database_overview",
+            "list_tables",
+            "describe_table",
+            "get_primary_keys",
+            "get_indexes",
+            "get_relationships",
+            "get_table_count",
+            "search_members",
+            "get_member",
+            "get_household",
+            "list_household_members",
+            "search_deceased",
+            "get_deceased",
+            "search_memorial_services",
+            "get_memorial_schedule",
+            "get_write_capabilities",
+            "get_change_request",
+            "list_change_requests",
+        }
         for tool in tools.values():
             assert tool.description
-            assert tool.annotations is not None and tool.annotations.read_only_hint
+            assert tool.annotations is not None
+            if tool.name in read_only_names:
+                assert tool.annotations.read_only_hint
         message_schema = tools["echo"].input_schema["properties"]["message"]
         assert message_schema["maxLength"] == system.ECHO_MAX_LENGTH
 

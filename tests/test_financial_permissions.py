@@ -75,6 +75,6 @@ def test_new_tools_are_registered_and_read_only() -> None:
                 assert name in tools
                 assert tools[name].annotations is not None
                 assert tools[name].annotations.read_only_hint is True
-            assert len(tools) == 34
+            assert len(tools) == 48
 
     asyncio.run(run())

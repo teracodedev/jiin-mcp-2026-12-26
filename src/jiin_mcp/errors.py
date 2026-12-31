@@ -55,6 +55,42 @@ ERROR_MESSAGES: dict[str, str] = {
     "CATEGORY_NOT_FOUND": "指定された費目が見つかりません。",
     "INSUFFICIENT_INFORMATION": "判定に必要な情報が不足しています。",
     "UNSUPPORTED_FEATURE": "この機能は現在のデータベースでは利用できません。",
+    "WRITE_DISABLED": "書き込み機能は現在無効です。",
+    "WRITE_MODE_INVALID": "書き込みモードが不正です。",
+    "OPERATION_DISABLED": "この登録・更新機能は現在無効です。",
+    "OPERATION_NOT_VERIFIED": "この機能は既存ソフトとの整合性が未確認のため実行できません。",
+    "PRODUCTION_WRITE_NOT_ALLOWED": "本番データベースへの書き込みは許可されていません。",
+    "APPROVAL_REQUIRED": "この変更要求はまだ承認されていません。",
+    "APPROVAL_REJECTED": "この変更要求は却下されています。",
+    "REQUEST_NOT_FOUND": "指定された変更要求が見つかりません。",
+    "REQUEST_EXPIRED": "変更要求の有効期限が切れています。",
+    "REQUEST_ALREADY_EXECUTED": "この変更要求は既に処理済みです。",
+    "REQUEST_CANCELLED": "この変更要求は取り消されています。",
+    "WRITE_CONFLICT": (
+        "変更要求の作成後に対象データが更新されています。最新の情報を確認してください。"
+    ),
+    "DUPLICATE_CANDIDATE": "重複の可能性があるため、内容を確認してください。",
+    "INVALID_INPUT": "入力内容が不正です。",
+    "INVALID_TARGET": "指定された対象が見つからないか、操作できません。",
+    "INVALID_MASTER_ID": "指定されたマスターIDは存在しません。",
+    "REQUIRED_FIELD_MISSING": "必須項目が不足しています。",
+    "FIELD_TOO_LONG": "入力値が最大文字数を超えています。",
+    "UNSUPPORTED_CHARACTER": "保存できない文字が含まれています。",
+    "INVALID_AMOUNT": "金額の指定が不正です。",
+    "INVALID_PAYMENT_YEAR": "納付対象年度の指定が不正です。",
+    "BACKUP_REQUIRED": "書き込み前のバックアップが必要です。",
+    "BACKUP_FAILED": "バックアップの作成に失敗しました。",
+    "BACKUP_VERIFICATION_FAILED": "バックアップの整合性を確認できませんでした。",
+    "TRANSACTION_FAILED": "登録・更新処理に失敗しました。",
+    "ROLLBACK_FAILED": "ロールバックに失敗しました。変更内容を確認してください。",
+    "VERIFICATION_FAILED": "登録・更新後の確認に失敗しました。",
+    "COMMIT_STATUS_UNKNOWN": (
+        "登録結果を確定できません。再実行せず、既存データを確認してください。"
+    ),
+    "AUDIT_LOG_FAILED": "監査ログを保存できないため、書き込みを開始できません。",
+    "PREVIEW_ONLY": "この機能はプレビューのみ利用できます。",
+    "RATE_LIMITED": "変更要求の作成が集中しています。しばらくしてから再試行してください。",
+    "DATABASE_LOCKED": "データベースがロックされているため処理できません。",
 }
 
 
@@ -69,7 +105,7 @@ def from_database_error(exc: DatabaseError) -> AppError:
         "DATABASE_NOT_CONFIGURED": "DATABASE_ERROR",
         "CONNECTION_FAILED": "DATABASE_ERROR",
         "READ_ONLY_NOT_VERIFIED": "DATABASE_ERROR",
-        "DATABASE_LOCKED": "DATABASE_ERROR",
+        "DATABASE_LOCKED": "DATABASE_LOCKED",
         "DRIVER_NOT_FOUND": "DATABASE_ERROR",
         "DRIVER_INCOMPATIBLE": "DATABASE_ERROR",
         "PERMISSION_DENIED": "DATABASE_ERROR",
@@ -89,4 +125,6 @@ def from_database_error(exc: DatabaseError) -> AppError:
         return app_error("SCHEMA_MAPPING_ERROR")
     if code == "INTERNAL_ERROR":
         return app_error("INTERNAL_ERROR")
+    if code == "DATABASE_LOCKED":
+        return AppError("DATABASE_LOCKED", "データベースがロックされているため処理できません。")
     return app_error("DATABASE_ERROR")

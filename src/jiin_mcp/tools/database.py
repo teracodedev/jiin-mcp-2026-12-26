@@ -123,8 +123,10 @@ def check_access_environment() -> dict[str, Any]:
 
 
 def check_database_connection() -> dict[str, Any]:
-    """Accessデータベースとの読み取り専用接続を確認します。
+    """Accessデータベースとの読み取り専用の検索接続を確認します。
 
+    ここで返す read_only は検索接続の状態です。
+    登録・更新の可否は get_write_capabilities で確認します。
     読み取り専用であることを確認できない場合は、確認済みとして返しません。
     フルパス、接続文字列、パスワードは返しません。
     """

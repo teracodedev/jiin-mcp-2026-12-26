@@ -241,3 +241,8 @@ data/
 backups/
 schema-export/
 metadata-export/
+write-store/
+audit-logs/
+*.sqlite
+*.sqlite3
+change-requests/

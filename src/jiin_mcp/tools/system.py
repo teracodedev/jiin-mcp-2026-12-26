@@ -26,6 +26,8 @@ class ServerInfo(TypedDict):
     version: str
     status: Literal["running"]
     current_time: str
+    write_enabled: bool
+    write_mode: str
 
 
 def ping() -> PingResult:
@@ -38,11 +40,24 @@ def get_server_info() -> ServerInfo:
 
     サーバー名、バージョン、稼働状態、現在日時（タイムゾーン付き）を確認するときに使用してください。
     """
+    write_enabled = False
+    write_mode = "disabled"
+    try:
+        from jiin_mcp.config import Settings
+
+        settings = Settings.from_env()
+        write_enabled = settings.write_enabled
+        write_mode = settings.write_mode
+    except Exception:
+        write_enabled = False
+        write_mode = "disabled"
     return {
         "name": SERVER_NAME,
         "version": __version__,
         "status": "running",
         "current_time": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "write_enabled": write_enabled,
+        "write_mode": write_mode,
     }
 
 
