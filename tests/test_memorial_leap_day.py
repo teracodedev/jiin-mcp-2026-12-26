@@ -114,6 +114,27 @@ def test_feb28_month_and_day_search(monkeypatch: pytest.MonkeyPatch) -> None:
     assert feb28["memorials"][0]["memorial_date"] == "2025-02-28"
 
 
+def test_review_does_not_match_unrelated_month_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch_repo(monkeypatch, [LEAP_DECEASED])
+    settings = _settings("review")
+    feb1 = memorial_service.search_memorial_services(
+        settings, target_year=2025, target_month=2, target_day=1, memorial_year=1
+    )
+    mar28 = memorial_service.search_memorial_services(
+        settings, target_year=2025, target_month=3, target_day=28, memorial_year=1
+    )
+    feb28 = memorial_service.search_memorial_services(
+        settings, target_year=2025, target_month=2, target_day=28, memorial_year=1
+    )
+    mar01 = memorial_service.search_memorial_services(
+        settings, target_year=2025, target_month=3, target_day=1, memorial_year=1
+    )
+    assert feb1["needs_review_count"] == 0
+    assert mar28["needs_review_count"] == 0
+    assert feb28["needs_review_count"] == 1
+    assert mar01["needs_review_count"] == 1
+
+
 def test_review_keeps_unconfirmed_people_visible(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_repo(monkeypatch, [LEAP_DECEASED])
     settings = _settings("review")

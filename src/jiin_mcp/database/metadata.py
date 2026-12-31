@@ -10,6 +10,7 @@ from jiin_mcp.database.connection import readonly_connection, require_database_s
 from jiin_mcp.database.dao import (
     autonumber_columns_dao,
     dao_available,
+    describe_columns_dao,
     get_primary_keys_dao,
     list_relationships_dao,
 )
@@ -279,14 +280,108 @@ def _require_local_table(settings: Settings, table_name: str) -> tuple[str, Any]
     return name, table
 
 
+_NUMERIC_TYPES = {
+    "BYTE",
+    "SHORT",
+    "LONG",
+    "INTEGER",
+    "COUNTER",
+    "SINGLE",
+    "DOUBLE",
+    "CURRENCY",
+    "DECIMAL",
+    "NUMERIC",
+    "REAL",
+}
+
+
+def _json_safe_int(value: object) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except TypeError, ValueError:
+        return None
+
+
+def _odbc_type_name(type_code: object) -> str | None:
+    name = getattr(type_code, "__name__", None)
+    mapping = {
+        "int": "INTEGER",
+        "str": "VARCHAR",
+        "bool": "BIT",
+        "float": "DOUBLE",
+        "datetime": "DATETIME",
+        "date": "DATETIME",
+        "Decimal": "CURRENCY",
+        "bytearray": "BINARY",
+        "bytes": "BINARY",
+    }
+    if isinstance(name, str) and name in mapping:
+        return mapping[name]
+    return None
+
+
+def _columns_from_select(settings: Settings, table_name: str) -> list[dict[str, Any]]:
+    """SQLColumns を使わず、空結果の列定義だけを取得する。"""
+    with readonly_connection(settings) as connection:
+        cursor = connection.cursor()
+        try:
+            cursor.execute(f"SELECT * FROM {quote_ident(table_name)} WHERE 1 = 0")
+            description = list(cursor.description or [])
+        except Exception as exc:
+            from jiin_mcp.database.connection import classify_odbc_error
+
+            logger.warning("カラム定義の取得に失敗しました error=%s", type(exc).__name__)
+            raise classify_odbc_error(exc) from None
+        finally:
+            cursor.close()
+    columns: list[dict[str, Any]] = []
+    for ordinal, item in enumerate(description, start=1):
+        type_name = _odbc_type_name(item[1] if len(item) > 1 else None)
+        size = _json_safe_int(item[3] if len(item) > 3 else None)
+        precision = _json_safe_int(item[4] if len(item) > 4 else None)
+        decimal_digits = _json_safe_int(item[5] if len(item) > 5 else None)
+        nullable = None
+        if len(item) > 6 and item[6] is not None:
+            nullable = bool(item[6])
+        columns.append(
+            {
+                "name": str(item[0]),
+                "type": type_name,
+                "ordinal": ordinal,
+                "size": size,
+                "decimal_digits": decimal_digits,
+                "nullable": nullable,
+                "auto_number": None,
+                "precision": precision if type_name in _NUMERIC_TYPES else None,
+            }
+        )
+    return columns
+
+
+def _load_column_defs(settings: Settings, table_name: str) -> list[dict[str, Any]]:
+    db_path = validate_mdb_path(settings.db_path)
+    dao_columns = describe_columns_dao(db_path, table_name)
+    if dao_columns:
+        return dao_columns
+    try:
+        return _columns_from_select(settings, table_name)
+    except DatabaseError:
+        raise
+    except Exception as exc:
+        logger.warning("テーブル構造の取得に失敗しました error=%s", type(exc).__name__)
+        raise database_error("INTERNAL_ERROR", "テーブル構造を取得できませんでした。") from None
+
+
 def describe_table(settings: Settings, table_name: str) -> dict[str, Any]:
     name, _table = _require_local_table(settings, table_name)
     db_path = validate_mdb_path(settings.db_path)
 
+    column_defs = _load_column_defs(settings, name)
     with readonly_connection(settings) as connection:
         cursor = connection.cursor()
         try:
-            column_rows = list(cursor.columns(table=name))
             indexes = _index_map(cursor, name)
         finally:
             cursor.close()
@@ -311,39 +406,27 @@ def describe_table(settings: Settings, table_name: str) -> dict[str, Any]:
 
     autonumbers = autonumber_columns_dao(db_path, name)
     columns = []
-    for row in sorted(column_rows, key=lambda item: item.ordinal_position or 0):
-        type_name = str(row.type_name) if row.type_name is not None else None
-        col_name = str(row.column_name)
-        is_auto = None
+    for item in sorted(column_defs, key=lambda row: row.get("ordinal") or 0):
+        type_name = str(item["type"]) if item.get("type") is not None else None
+        col_name = str(item["name"])
+        is_auto = item.get("auto_number")
         if type_name and type_name.upper() in {"COUNTER", "AUTOINCREMENT"}:
             is_auto = True
         elif autonumbers is not None:
             is_auto = col_name in autonumbers
-        nullable = None
-        if getattr(row, "nullable", None) is not None:
-            nullable = bool(row.nullable)
-        numeric_types = {
-            "BYTE",
-            "SHORT",
-            "LONG",
-            "INTEGER",
-            "COUNTER",
-            "SINGLE",
-            "DOUBLE",
-            "CURRENCY",
-            "DECIMAL",
-            "NUMERIC",
-        }
-        precision = row.column_size if type_name and type_name.upper() in numeric_types else None
+        size = _json_safe_int(item.get("size"))
+        precision = item.get("precision")
+        if precision is None and type_name and type_name.upper() in _NUMERIC_TYPES:
+            precision = size
         columns.append(
             {
                 "name": col_name,
                 "type": type_name,
-                "ordinal": row.ordinal_position,
-                "size": row.column_size,
-                "precision": precision,
-                "decimal_digits": row.decimal_digits,
-                "nullable": nullable,
+                "ordinal": _json_safe_int(item.get("ordinal")),
+                "size": size,
+                "precision": _json_safe_int(precision),
+                "decimal_digits": _json_safe_int(item.get("decimal_digits")),
+                "nullable": item.get("nullable"),
                 "primary_key": col_name in pk_columns if pk_supported else None,
                 "auto_number": is_auto,
                 "indexed": col_name in indexed_columns if indexes["supported"] else None,

@@ -2,7 +2,17 @@
 
 from fastmcp import FastMCP
 
-from jiin_mcp.tools import database, deceased, members, memorials, system
+from jiin_mcp.tools import (
+    cemetery,
+    database,
+    deceased,
+    members,
+    membership_fees,
+    memorials,
+    statistics,
+    system,
+    transactions,
+)
 
 
 def register_tools(mcp: FastMCP) -> None:
@@ -12,3 +22,7 @@ def register_tools(mcp: FastMCP) -> None:
     members.register(mcp)
     deceased.register(mcp)
     memorials.register(mcp)
+    transactions.register(mcp)
+    membership_fees.register(mcp)
+    cemetery.register(mcp)
+    statistics.register(mcp)

@@ -25,7 +25,7 @@ JAPANESE = "こんにちは、善法寺です"
 
 
 def test_version_matches_package() -> None:
-    assert version("jiin-mcp") == __version__ == "0.3.1"
+    assert version("jiin-mcp") == __version__ == "0.4.0"
 
 
 def test_ping() -> None:
@@ -36,7 +36,7 @@ def test_get_server_info() -> None:
     info = system.get_server_info()
     assert set(info) == {"name", "version", "status", "current_time"}
     assert info["name"] == "Jiin MCP Server"
-    assert info["version"] == "0.3.1"
+    assert info["version"] == "0.4.0"
     assert info["status"] == "running"
     assert datetime.fromisoformat(info["current_time"]).tzinfo is not None
 
@@ -67,6 +67,17 @@ def test_settings_defaults() -> None:
     assert settings.allow_contact_details is False
     assert settings.search_default_limit == 10
     assert settings.search_max_limit == 50
+    assert settings.finance_enabled is False
+    assert settings.transaction_details_enabled is False
+    assert settings.membership_fees_enabled is False
+    assert settings.cemetery_enabled is False
+    assert settings.cemetery_fees_enabled is False
+    assert settings.statistics_enabled is False
+    assert settings.individual_payment_status_enabled is False
+    assert settings.unpaid_details_enabled is False
+    assert settings.fiscal_year_start_month is None
+    assert settings.membership_fee_category_ids == ()
+    assert settings.cemetery_fee_category_ids == ()
 
 
 def test_settings_from_env() -> None:

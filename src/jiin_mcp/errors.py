@@ -38,6 +38,23 @@ ERROR_MESSAGES: dict[str, str] = {
     "DATABASE_ERROR": "データベース処理に失敗しました。",
     "QUERY_TIMEOUT": "検索処理がタイムアウトしました。",
     "INTERNAL_ERROR": "内部エラーが発生しました。",
+    "FINANCE_DISABLED": "金銭情報の検索機能は現在無効です。",
+    "TRANSACTION_DETAILS_DISABLED": "世帯別の入出金明細は現在無効です。",
+    "MEMBERSHIP_FEES_DISABLED": "護持会費の検索機能は現在無効です。",
+    "CEMETERY_DISABLED": "墓地情報の検索機能は現在無効です。",
+    "CEMETERY_FEES_DISABLED": "墓地管理費の検索機能は現在無効です。",
+    "STATISTICS_DISABLED": "統計機能は現在無効です。",
+    "PAYMENT_DETAILS_DISABLED": "個人・世帯別の納付状況は現在無効です。",
+    "UNPAID_DETAILS_DISABLED": "未納者の個別情報は現在無効です。",
+    "FEE_CATEGORY_NOT_CONFIGURED": "費目が設定されていません。",
+    "FISCAL_YEAR_NOT_CONFIGURED": "会計年度の開始月が設定されていません。",
+    "INVALID_FISCAL_YEAR": "会計年度の指定が不正です。",
+    "INVALID_DATE_RANGE": "日付の範囲が不正です。",
+    "INVALID_STATISTICS_METRIC": "統計項目の指定が不正です。",
+    "CEMETERY_NOT_FOUND": "指定された墓地が見つかりません。",
+    "CATEGORY_NOT_FOUND": "指定された費目が見つかりません。",
+    "INSUFFICIENT_INFORMATION": "判定に必要な情報が不足しています。",
+    "UNSUPPORTED_FEATURE": "この機能は現在のデータベースでは利用できません。",
 }
 
 

@@ -1,12 +1,12 @@
 # jiin-mcp-2026-12-26
 
-Jiin MCP Server v0.3.1
+Jiin MCP Server v0.4.0
 
 ## プロジェクトの目的
 
 安心寺務サービス株式会社の寺院管理ソフトを、ChatGPTから検索・参照できるようにするためのMCPサーバーです。
 
-v0.3.1 では、許可した場合に門徒、世帯、家族構成、過去帳、年忌法要を読み取り専用で検索できます。検索は既定で無効です。データベースへの書き込みは行いません。対応するファイル形式は `.mdb` のみです。v0.3.1 は検索の正確性とアクセス制御を改善したパッチです。
+v0.4.0 では、許可した場合に入出金、護持会費、墓地、墓地管理費、統計を読み取り専用で参照できます。金銭情報と統計は既定で無効です。入金記録がないことだけで未納とは判定しません。データベースへの書き込みは行いません。対応するファイル形式は `.mdb` のみです。
 
 ## システム構成
 
@@ -48,8 +48,22 @@ MCPサーバーは `127.0.0.1` で待ち受けます。`tunnel-client` がOpenAI
 | `get_deceased` | `deceased_id` | 故人の詳細を取得します。 |
 | `search_memorial_services` | `target_year` など | 年忌法要対象者を命日から計算して検索します。 |
 | `get_memorial_schedule` | `deceased_id` | 故人の年忌法要一覧を計算します。 |
+| `list_transaction_categories` | `name_filter`、`limit`、`offset` | 入出金の費目マスターを返します。説明欄は返しません。 |
+| `search_transactions` | 世帯ID、費目、期間、会計年度など | 入出金履歴を検索します。条件必須です。 |
+| `get_household_transactions` | `household_id` 必須 | 世帯の入出金履歴と条件全体の合計を返します。 |
+| `get_membership_fee_status` | `household_id` | 世帯の護持会費の入金状況を返します。請求不明なら未納にしません。 |
+| `search_membership_fee_status` | `fiscal_year` 必須 | 護持会費の入金状況を検索します。 |
+| `get_membership_fee_summary` | `fiscal_year` など | 護持会費の入金を集計します。分母不明なら収納率を出しません。 |
+| `search_cemetery_plots` | 墓地ID、世帯ID、墓場所など | 墓地を検索します。備考欄は返しません。 |
+| `get_cemetery_plot` | `cemetery_id` | 墓地の詳細を返します。単位不明なら単位を決めつけません。 |
+| `get_cemetery_fee_status` | 世帯IDまたは墓地ID | 墓地管理費を世帯単位で返します。 |
+| `get_cemetery_fee_summary` | `fiscal_year` など | 墓地管理費を集計します。区画数と世帯数を区別します。 |
+| `get_member_statistics` | `metric` | 門徒・世帯の統計を返します。氏名は含みません。 |
+| `get_deceased_statistics` | `metric` | 過去帳の統計を返します。享年不明を0歳にしません。 |
+| `get_cemetery_statistics` | `metric` | 墓地の統計を返します。空き区画数は推測しません。 |
+| `get_financial_statistics` | `year_from`、`year_to` | 入出金を集計します。宗教法人全体の決算ではありません。 |
 
-各ツールの詳細は [docs/access-setup.md](docs/access-setup.md)、[docs/search-guide.md](docs/search-guide.md)、[docs/memorial-calculation.md](docs/memorial-calculation.md)、[docs/security.md](docs/security.md) を参照してください。
+各ツールの詳細は [docs/access-setup.md](docs/access-setup.md)、[docs/search-guide.md](docs/search-guide.md)、[docs/memorial-calculation.md](docs/memorial-calculation.md)、[docs/security.md](docs/security.md)、[docs/financial-guide.md](docs/financial-guide.md)、[docs/membership-fees.md](docs/membership-fees.md)、[docs/cemetery.md](docs/cemetery.md)、[docs/statistics.md](docs/statistics.md)、[docs/payment-rules.md](docs/payment-rules.md) を参照してください。
 
 ### ディレクトリ構成
 
@@ -65,8 +79,14 @@ src/jiin_mcp/
   tools/members.py      門徒・世帯検索ツール
   tools/deceased.py     過去帳検索ツール
   tools/memorials.py    年忌法要検索ツール
-  services/             検索条件の処理と年忌法要計算
-  repositories/         門徒・世帯・過去帳のデータ取得
+  tools/transactions.py 入出金検索ツール
+  tools/membership_fees.py 護持会費ツール
+  tools/cemetery.py     墓地・墓地管理費ツール
+  tools/statistics.py   統計ツール
+  services/             検索条件の処理、納付判定、統計集計
+  repositories/         門徒・世帯・過去帳・入出金・墓地のデータ取得
+  utils/money.py        金額計算
+  utils/fiscal_year.py  暦年と会計年度の計算
   database/schema_mapping.py  テーブルとカラムの対応付け
 tests/                  単体テスト、セキュリティテスト、MCPプロトコル経由のテスト
 scripts/start.ps1       PowerShell用の起動スクリプト
@@ -130,6 +150,18 @@ docs/access-setup.md    Access接続の設定と運用手順
 | `JIIN_TIMEZONE` | `Asia/Tokyo` | 日付解釈の基準タイムゾーン |
 | `JIIN_MEMORIAL_YEARS` | `1,3,7,13,17,25,33,50` | 年忌法要の回忌一覧 |
 | `JIIN_MEMORIAL_LEAP_DAY` | `review` | 2月29日命日の平年の扱い |
+| `JIIN_FINANCE_ENABLED` | `false` | 金銭情報の検索を有効にするか |
+| `JIIN_TRANSACTION_DETAILS_ENABLED` | `false` | 世帯別の入出金明細を許可するか |
+| `JIIN_MEMBERSHIP_FEES_ENABLED` | `false` | 護持会費の検索を有効にするか |
+| `JIIN_CEMETERY_ENABLED` | `false` | 墓地情報の検索を有効にするか |
+| `JIIN_CEMETERY_FEES_ENABLED` | `false` | 墓地管理費の検索を有効にするか |
+| `JIIN_STATISTICS_ENABLED` | `false` | 統計機能を有効にするか |
+| `JIIN_INDIVIDUAL_PAYMENT_STATUS_ENABLED` | `false` | 世帯別の納付状況を許可するか |
+| `JIIN_UNPAID_DETAILS_ENABLED` | `false` | 未納の個別情報を許可するか |
+| `JIIN_FISCAL_YEAR_START_MONTH` | 空 | 会計年度の開始月。未設定なら会計年度を確定しません |
+| `JIIN_MEMBERSHIP_FEE_CATEGORY_IDS` | 空 | 護持会費の費目ID。カンマ区切り |
+| `JIIN_CEMETERY_FEE_CATEGORY_IDS` | 空 | 墓地管理費の費目ID。カンマ区切り |
+| `JIIN_STATISTICS_MAX_YEARS` | `30` | 統計の最大対象年数 |
 
 ## uvの使用方法
 
@@ -164,7 +196,7 @@ uv run jiin-mcp
 uv run --env-file .env jiin-mcp
 ```
 
-起動すると `サーバー起動 name=Jiin MCP Server version=0.3.1` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。Access接続や検索が無効でもサーバーは起動します。`JIIN_MCP_HOST` がループバック以外の場合は起動を中止します。
+起動すると `サーバー起動 name=Jiin MCP Server version=0.4.0` と表示され、`http://127.0.0.1:8000/mcp` で待ち受けます。Access接続や検索が無効でもサーバーは起動します。`JIIN_MCP_HOST` がループバック以外の場合は起動を中止します。
 
 ## MCPサーバーの停止方法
 
@@ -337,7 +369,7 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 | 指示 | 期待するツール | 期待する結果 |
 | --- | --- | --- |
 | Jiin MCP Serverとの接続を確認してください | `ping` | `status: ok`、`message: pong` |
-| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.3.1` |
+| Jiin MCP Serverのバージョンを教えてください | `get_server_info` | `version: 0.4.0` |
 | こんにちは、善法寺です、という文字列をMCPサーバーに送信してください | `echo` | 送信した文字列 |
 | Accessに接続するための環境が整っているか確認してください | `check_access_environment` | ドライバーと準備状況 |
 | Accessデータベースに接続できるか確認してください | `check_database_connection` | `connected: true` かつ `read_only: true` |
@@ -357,7 +389,9 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 | `start.ps1` が実行できない | `powershell -ExecutionPolicy Bypass -File .\scripts\start.ps1` を使います。 |
 | サーバーがすぐに終了する | ポート8000が使用中でないか確認します。必要なら `JIIN_MCP_PORT` を変更し、`tunnel-client` のURLも合わせます。 |
 | 設定エラーが表示される | `.env` と環境変数の値を確認します。 |
-| ループバック以外のホストで起動できない | `JIIN_MCP_HOST` を `127.0.0.1` に戻してください。v0.3.1 では `0.0.0.0` などでは起動しません。 |
+| ループバック以外のホストで起動できない | `JIIN_MCP_HOST` を `127.0.0.1` に戻してください。`0.0.0.0` などでは起動しません。 |
+| 金銭ツールが無効と返る | 対応する環境変数を `true` にし、サーバーを再起動してください。費目IDが空なら集計できません。 |
+| 未納と判定されない | 請求額、納付対象年度、免除、納期限が確認できない場合は未納にしません。 |
 | 日本語が文字化けする | `start.ps1` を使うか、`$env:PYTHONUTF8 = "1"` を設定します。 |
 | Platformで「Tunnels access required」 | 対象のPlatform組織を選び、Tunnelsの権限を付与します。反映には最大15分かかることがあります。 |
 | ChatGPTにトンネルが表示されない | トンネルにChatGPTワークスペースが関連付けられているか、操作者にTunnels Read + Useがあるか確認します。 |
@@ -390,22 +424,25 @@ OpenAIのヘルプ記事では、カスタムMCPサーバー接続の提供対�
 - 本番データベースではなく、寺院管理ソフトを終了したあとに作成した検証用コピーを使ってください。
 - 読み取り専用接続でも `.ldb` ロックファイルが作成されることがあります。詳細は [docs/access-setup.md](docs/access-setup.md) を参照してください。
 - 連絡先を返さない場合、サーバーは住所・電話番号をデータベースから取得しません。
+- 金銭情報を ChatGPT に返すと、ローカルPCの外部へ送信されます。個人別の納付情報は初期状態で無効のままにしてください。
+- MCPサーバー自体に利用者認証はありません。ループバックであることだけを理由に、利用者本人と判断しないでください。
 
-## v0.3.0 からの更新
+## v0.3.1 からの更新
 
-1. サーバーを停止します。
-2. ソースを v0.3.1 に更新し、`uv sync` を実行します。
-3. `.env` の `JIIN_MCP_HOST` が `127.0.0.1` のままか確認します。
+1. 稼働中のサーバーを止める必要がある場合は、利用者が停止します。
+2. ソースを v0.4.0 に更新し、`uv sync` を実行します。
+3. `.env` は上書きしません。必要な金銭・統計フラグだけを追記します。
 4. `.\scripts\start.ps1` で再起動します。
-5. ChatGPT の Plugins で Refresh し、`get_server_info` が `0.3.1` を返すことを確認します。
+5. ChatGPT の Plugins で Refresh し、`get_server_info` が `0.4.0` を返すことを確認します。新しいツールを使うには Refresh が必要です。
+6. Secure MCP Tunnel の再起動は、トンネル設定を変えていない限り不要です。
 
-既存の検索フラグ、連絡先権限、トンネル設定はそのまま使えます。ツール名と既存引数は維持しています。年忌検索には任意の `cursor` 引数が追加されています。
+既存の20ツール、引数、環境変数、読み取り専用接続は維持しています。
 
-## v0.3.0 へのロールバック
+## v0.3.1 へのロールバック
 
 ```powershell
-git checkout 22e7f96
+git checkout 75b2b4c
 uv sync
 ```
 
-作業ツリーに未コミットの変更がある場合は、先に退避してください。ロールバック後はサーバーを再起動し、ChatGPT の Plugins で Refresh してください。検索を止めるだけであれば、`.env` の検索フラグを `false` に戻してサーバーを再起動してください。
+作業ツリーに未コミットの変更がある場合は、先に退避してください。ロールバック後はサーバーを再起動し、ChatGPT の Plugins で Refresh してください。金銭機能を止めるだけであれば、`.env` の金銭・統計フラグを `false` に戻してサーバーを再起動してください。

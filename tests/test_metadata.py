@@ -140,6 +140,33 @@ def mock_db(monkeypatch: pytest.MonkeyPatch) -> None:
         "jiin_mcp.database.metadata.autonumber_columns_dao",
         lambda path, table: {"門徒ID"},
     )
+    monkeypatch.setattr(
+        "jiin_mcp.database.metadata.describe_columns_dao",
+        lambda path, table: (
+            [
+                {
+                    "name": "門徒ID",
+                    "type": "COUNTER",
+                    "ordinal": 1,
+                    "size": 10,
+                    "decimal_digits": 0,
+                    "nullable": False,
+                    "auto_number": True,
+                },
+                {
+                    "name": "氏名",
+                    "type": "VARCHAR",
+                    "ordinal": 2,
+                    "size": 100,
+                    "decimal_digits": None,
+                    "nullable": True,
+                    "auto_number": False,
+                },
+            ]
+            if table == "門徒台帳"
+            else None
+        ),
+    )
 
 
 class _ctx:

@@ -170,10 +170,15 @@ def leap_day_review_relevant(
         return False
     if target_month is None and target_day is None:
         return False
-    if target_month in {None, 2, 3}:
+    # 2月28日・2月29日・3月1日は独立した条件として扱う。
+    if target_month == 2:
         if target_day is None:
             return True
-        return target_day in {1, 28, 29}
+        return target_day in {28, 29}
+    if target_month == 3:
+        if target_day is None:
+            return True
+        return target_day == 1
     return False
 
 

@@ -43,6 +43,7 @@ def search_memorial_services(
     limit: int | None = None,
     offset: int | None = None,
     cursor: str | None = None,
+    review_offset: int | None = None,
 ) -> dict[str, Any]:
     require_memorial_search(settings)
     year_v = optional_year(target_year)
@@ -65,7 +66,10 @@ def search_memorial_services(
     limit_n = normalize_limit(settings, limit)
     cursor_v = optional_text(cursor, "cursor")
     offset_n = 0 if cursor_v else normalize_offset(settings, offset)
+    review_offset_n = normalize_offset(settings, review_offset)
     after = _parse_cursor(cursor_v) if cursor_v else None
+    # 要確認の続き取得では全体を走査し、通常ページの続きはカーソル位置から再開する。
+    scan_after = None if review_offset_n > 0 else after
     mapping = death_years_for_target(year_v, years)
     death_years = sorted(set(mapping.values()))
     _ready(settings)
@@ -76,8 +80,9 @@ def search_memorial_services(
     review_items: list[dict[str, Any]] = []
     review_count = 0
     match_index = 0
-    last_key: tuple[int, int] | None = None
-    passed_cursor = after is None
+    last_key: tuple[int, int] | None = scan_after
+    passed_cursor = after is None or review_offset_n > 0
+    review_index = 0
     truncated = False
     incomplete_reason = None
     exhausted = False
@@ -111,8 +116,9 @@ def search_memorial_services(
                 )
                 if review is not None:
                     review_count += 1
-                    if len(review_items) < limit_n:
+                    if review_index >= review_offset_n and len(review_items) < limit_n:
                         review_items.append(review)
+                    review_index += 1
                 if item is None:
                     continue
                 if not passed_cursor:
@@ -140,9 +146,11 @@ def search_memorial_services(
     next_offset = None
     next_cursor = None
     if has_more and sliced:
-        next_offset = offset_n + len(sliced)
         last = sliced[-1]
         next_cursor = f"{last['household_id']}:{last['deceased_id']}"
+        if cursor_v is None:
+            next_offset = offset_n + len(sliced)
+    review_has_more = review_offset_n + len(review_items) < review_count
     return {
         "target_year": year_v,
         "returned_count": len(sliced),
@@ -154,6 +162,13 @@ def search_memorial_services(
         "truncated": truncated,
         "incomplete_reason": incomplete_reason,
         "needs_review_count": review_count,
+        "needs_review_count_complete": after is None or review_offset_n > 0,
+        "needs_review_returned_count": len(review_items),
+        "needs_review_offset": review_offset_n,
+        "needs_review_has_more": review_has_more,
+        "needs_review_next_offset": (
+            review_offset_n + len(review_items) if review_has_more else None
+        ),
         "needs_review": review_items,
         "memorials": sliced,
         "note": "結果は命日に基づく年忌法要の対象者です。法要の予約や実施状況は含みません。",

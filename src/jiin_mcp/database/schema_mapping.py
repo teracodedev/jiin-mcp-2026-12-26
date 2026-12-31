@@ -5,10 +5,17 @@ from dataclasses import dataclass
 HOUSEHOLD_TABLE = "UTB001_戸主"
 FAMILY_TABLE = "UTB002_家族"
 FAMILY_ADDRESS_TABLE = "UTB003_家族住所"
+CEMETERY_TABLE = "UTB004_墓地"
+TRANSACTION_TABLE = "UTB005_入出金"
 LEDGER_CLASS_TABLE = "MTB001_台帳区分"
 FAMILY_CLASS_TABLE = "MTB002_家族区分"
+REGION_TABLE = "MTB003_地域"
+DISTRICT_TABLE = "MTB004_地区"
+TRANSACTION_CATEGORY_TABLE = "MTB010_入出金名"
+CEMETERY_LOCATION_TABLE = "MTB012_墓場所"
 ERA_TABLE = "MTB021_元号"
 MEMORIAL_MASTER_TABLE = "MTC001_回忌"
+CONTROL_TABLE = "MTA000_CTL"
 
 FAMILY_CLASS_LIVING = 0
 FAMILY_CLASS_DECEASED = 1
@@ -53,6 +60,34 @@ class ColumnMap:
     era_master_id: str = "元号ID"
     era_start_year: str = "西暦開始年"
     ledger_class_name: str = "台帳区分名"
+    district_id: str = "地区ID"
+    region_id: str = "地域ID"
+    district_name: str = "地区名"
+    region_name: str = "地域名"
+    registered_on: str = "新規登録日"
+    birth_date: str = "生年月日"
+    cemetery_id: str = "墓地ID"
+    cemetery_location_id: str = "墓場所ID"
+    cemetery_location_name: str = "墓場所名"
+    cemetery_location_aux: str = "墓場所補助"
+    cemetery_plot_name: str = "墓地名称"
+    cemetery_fee: str = "管理費"
+    cemetery_row: str = "行番号"
+    cemetery_height: str = "墓縦"
+    cemetery_width: str = "墓横"
+    cemetery_area: str = "墓面積"
+    cemetery_area_unit: str = "CTL墓地面積単位"
+    transaction_id: str = "入出金ID"
+    transaction_category_id: str = "入出金名ID"
+    transaction_date: str = "日付"
+    transaction_symbol: str = "入出金記号"
+    income_amount: str = "入金額"
+    expense_amount: str = "出金額"
+    planned_amount: str = "入金予定額"
+    transaction_total: str = "入出金計"
+    category_name: str = "入出金名"
+    display_order: str = "表示順"
+    line_number: str = "行番号"
 
 
 COLUMNS = ColumnMap()
@@ -106,4 +141,69 @@ FAMILY_ADDRESS_COLUMNS = (
     COLUMNS.address3,
     COLUMNS.phone,
     COLUMNS.mobile,
+)
+
+TRANSACTION_COLUMNS = (
+    COLUMNS.transaction_id,
+    COLUMNS.household_id,
+    COLUMNS.transaction_category_id,
+    COLUMNS.transaction_date,
+    COLUMNS.income_amount,
+    COLUMNS.expense_amount,
+)
+
+TRANSACTION_CATEGORY_COLUMNS = (
+    COLUMNS.transaction_category_id,
+    COLUMNS.category_name,
+    COLUMNS.display_order,
+)
+
+CEMETERY_COLUMNS = (
+    COLUMNS.cemetery_id,
+    COLUMNS.household_id,
+    COLUMNS.cemetery_location_id,
+    COLUMNS.cemetery_plot_name,
+    COLUMNS.cemetery_location_aux,
+    COLUMNS.cemetery_fee,
+    COLUMNS.cemetery_height,
+    COLUMNS.cemetery_width,
+    COLUMNS.cemetery_area,
+)
+
+CEMETERY_LOCATION_COLUMNS = (
+    COLUMNS.cemetery_location_id,
+    COLUMNS.cemetery_location_name,
+    COLUMNS.display_order,
+)
+
+HOUSEHOLD_STATS_COLUMNS = (
+    COLUMNS.household_id,
+    COLUMNS.ledger_class,
+)
+
+FAMILY_STATS_COLUMNS = (
+    COLUMNS.family_id,
+    COLUMNS.household_id,
+    COLUMNS.family_class,
+    COLUMNS.death_date,
+    COLUMNS.age_at_death,
+)
+
+ALLOWED_METADATA_TABLES = frozenset(
+    {
+        FAMILY_CLASS_TABLE,
+        MEMORIAL_MASTER_TABLE,
+        CEMETERY_TABLE,
+        TRANSACTION_TABLE,
+        TRANSACTION_CATEGORY_TABLE,
+        CEMETERY_LOCATION_TABLE,
+        REGION_TABLE,
+        DISTRICT_TABLE,
+        CONTROL_TABLE,
+        LEDGER_CLASS_TABLE,
+        ERA_TABLE,
+        HOUSEHOLD_TABLE,
+        FAMILY_TABLE,
+        FAMILY_ADDRESS_TABLE,
+    }
 )

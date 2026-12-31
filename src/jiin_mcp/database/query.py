@@ -70,10 +70,9 @@ def fetch_one(
 
 
 def table_columns(settings: Settings, table_name: str) -> set[str]:
-    if table_name not in REQUIRED_TABLES and table_name not in {
-        "MTB002_家族区分",
-        "MTC001_回忌",
-    }:
+    from jiin_mcp.database.schema_mapping import ALLOWED_METADATA_TABLES
+
+    if table_name not in REQUIRED_TABLES and table_name not in ALLOWED_METADATA_TABLES:
         raise database_error("INTERNAL_ERROR", "許可されていないテーブルです。")
     with readonly_connection(settings) as connection:
         cursor = connection.cursor()

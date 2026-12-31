@@ -124,6 +124,77 @@ def optional_day(value: int | None) -> int | None:
     return value
 
 
+def require_finance(settings: Settings) -> None:
+    if not settings.finance_enabled:
+        raise app_error("FINANCE_DISABLED")
+
+
+def require_transaction_details(settings: Settings) -> None:
+    require_finance(settings)
+    if not settings.transaction_details_enabled:
+        raise app_error("TRANSACTION_DETAILS_DISABLED")
+
+
+def require_membership_fees(settings: Settings) -> None:
+    if not settings.membership_fees_enabled:
+        raise app_error("MEMBERSHIP_FEES_DISABLED")
+
+
+def require_cemetery(settings: Settings) -> None:
+    if not settings.cemetery_enabled:
+        raise app_error("CEMETERY_DISABLED")
+
+
+def require_cemetery_fees(settings: Settings) -> None:
+    if not settings.cemetery_fees_enabled:
+        raise app_error("CEMETERY_FEES_DISABLED")
+
+
+def require_statistics(settings: Settings) -> None:
+    if not settings.statistics_enabled:
+        raise app_error("STATISTICS_DISABLED")
+
+
+def require_financial_statistics(settings: Settings) -> None:
+    require_statistics(settings)
+    require_finance(settings)
+
+
+def require_individual_payment(settings: Settings) -> None:
+    if not settings.individual_payment_status_enabled:
+        raise app_error("PAYMENT_DETAILS_DISABLED")
+
+
+def require_unpaid_details(settings: Settings) -> None:
+    if not settings.unpaid_details_enabled:
+        raise app_error("UNPAID_DETAILS_DISABLED")
+
+
+def require_membership_categories(settings: Settings) -> tuple[int, ...]:
+    if not settings.membership_fee_category_ids:
+        raise app_error("FEE_CATEGORY_NOT_CONFIGURED", "護持会費の費目が設定されていません。")
+    return settings.membership_fee_category_ids
+
+
+def require_cemetery_fee_categories(settings: Settings) -> tuple[int, ...]:
+    if not settings.cemetery_fee_category_ids:
+        raise app_error("FEE_CATEGORY_NOT_CONFIGURED", "墓地管理費の費目が設定されていません。")
+    return settings.cemetery_fee_category_ids
+
+
+def parse_cursor_id(cursor: str | None) -> int | None:
+    text = optional_text(cursor, "cursor")
+    if text is None:
+        return None
+    try:
+        number = int(text)
+    except ValueError:
+        raise app_error("INVALID_SEARCH_CONDITION", "cursor が不正です。") from None
+    if number < 1:
+        raise app_error("INVALID_SEARCH_CONDITION", "cursor が不正です。")
+    return number
+
+
 def require_contact_permission(settings: Settings, requested: bool) -> bool:
     if not requested:
         return False

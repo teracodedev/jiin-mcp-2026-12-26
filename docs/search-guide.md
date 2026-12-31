@@ -1,6 +1,6 @@
 # 検索機能の使い方
 
-この文書は Jiin MCP Server v0.3.1 の読み取り専用検索について説明します。例に出す氏名・法名・住所・電話番号はすべて架空です。
+この文書は Jiin MCP Server v0.4.0 の読み取り専用検索について説明します。例に出す氏名・法名・住所・電話番号はすべて架空です。
 
 ## 用語
 
@@ -81,7 +81,9 @@ JIIN_ALLOW_CONTACT_DETAILS=true
 - `has_more`: 続きがあるか
 - `next_offset` / `next_cursor`: 続きの取得位置
 
-年忌法要検索は内部で候補を分割取得します。`offset` の上限に達しても、`next_cursor` で続きを取得できます。全件を確認し終えていない場合に `has_more=false` とはしません。途中終了した場合は `truncated=true` になります。結果0件と途中終了は区別します。
+年忌法要検索は内部で候補を分割取得します。`offset` の上限に達しても、`next_cursor` で続きを取得できます。カーソル指定時は `next_offset` を返しません。`offset` で取得した場合、`next_offset` は累積位置です。全件を確認し終えていない場合に `has_more=false` とはしません。途中終了した場合は `truncated=true` になります。結果0件と途中終了は区別します。
+
+要確認対象者は `needs_review` に入り、続きは `review_offset` に `needs_review_next_offset` を指定します。2月29日命日の要確認は、2月28日、2月29日、3月1日の検索に限ります。
 
 ## 使用例
 

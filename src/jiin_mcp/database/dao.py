@@ -164,6 +164,85 @@ def list_relationships_dao(db_path: Path) -> list[dict[str, Any]]:
     return relationships
 
 
+# DAO Field.Type
+_DAO_TYPE_NAMES = {
+    1: "BIT",
+    2: "BYTE",
+    3: "SMALLINT",
+    4: "INTEGER",
+    5: "CURRENCY",
+    6: "REAL",
+    7: "DOUBLE",
+    8: "DATETIME",
+    9: "BINARY",
+    10: "VARCHAR",
+    11: "LONGBINARY",
+    12: "LONGCHAR",
+    15: "GUID",
+    16: "BIGINT",
+    17: "VARBINARY",
+    18: "CHAR",
+    19: "NUMERIC",
+    20: "DECIMAL",
+    21: "FLOAT",
+    22: "TIME",
+    23: "TIMESTAMP",
+}
+
+
+def describe_columns_dao(db_path: Path, table_name: str) -> list[dict[str, Any]] | None:
+    """SQLColumns を使わず、DAO の Field 定義だけを返す。レコードは読まない。"""
+    if not dao_available():
+        return None
+    try:
+        with dao_database(db_path) as database:
+            try:
+                table = database.TableDefs.Item(table_name)
+            except Exception:
+                raise database_error("TABLE_NOT_FOUND") from None
+            connect = str(getattr(table, "Connect", "") or "")
+            if connect:
+                raise database_error(
+                    "UNSUPPORTED_FEATURE",
+                    "リンクテーブルのメタデータは安全のため取得しません。",
+                )
+            columns: list[dict[str, Any]] = []
+            for ordinal, field in enumerate(table.Fields, start=1):
+                type_code = int(field.Type)
+                type_name = _DAO_TYPE_NAMES.get(type_code)
+                auto = bool(int(field.Attributes) & DB_AUTO_INCR_FIELD)
+                if auto and type_name == "INTEGER":
+                    type_name = "COUNTER"
+                size = None
+                try:
+                    size = int(field.Size)
+                except Exception:
+                    size = None
+                nullable = None
+                try:
+                    nullable = bool(field.Required) is False
+                except Exception:
+                    nullable = None
+                decimal_digits = 4 if type_name == "CURRENCY" else (0 if type_name else None)
+                columns.append(
+                    {
+                        "name": str(field.Name),
+                        "type": type_name,
+                        "ordinal": ordinal,
+                        "size": size,
+                        "decimal_digits": decimal_digits,
+                        "nullable": nullable,
+                        "auto_number": auto,
+                    }
+                )
+            return columns
+    except DatabaseError:
+        raise
+    except Exception:
+        logger.info("DAOによるカラム定義取得を省略しました")
+        return None
+
+
 def autonumber_columns_dao(db_path: Path, table_name: str) -> set[str] | None:
     if not dao_available():
         return None

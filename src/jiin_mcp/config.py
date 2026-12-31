@@ -27,6 +27,9 @@ LEAP_DAY_POLICIES = ("review", "feb28", "mar01")
 DEFAULT_TIMEZONE = "Asia/Tokyo"
 ALLOWED_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 INTERNAL_MEMORIAL_BATCH_SIZE = 100
+DEFAULT_STATISTICS_MAX_YEARS = 30
+MAX_STATISTICS_MAX_YEARS = 50
+MAX_CATEGORY_IDS = 20
 
 
 class ConfigError(ValueError):
@@ -96,6 +99,35 @@ def _assert_localhost_is_loopback() -> None:
             raise ConfigError("localhost がループバック以外を指しているため起動を中止しました。")
 
 
+def parse_id_list(value: str, name: str) -> tuple[int, ...]:
+    text = value.strip()
+    if not text:
+        return ()
+    ids: list[int] = []
+    for part in text.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        try:
+            number = int(item)
+        except ValueError:
+            raise ConfigError(f"{name} には整数のIDをカンマ区切りで指定してください。") from None
+        if number < 1:
+            raise ConfigError(f"{name} のIDは1以上です。")
+        if number not in ids:
+            ids.append(number)
+    if len(ids) > MAX_CATEGORY_IDS:
+        raise ConfigError(f"{name} に指定できるIDは最大{MAX_CATEGORY_IDS}件です。")
+    return tuple(ids)
+
+
+def parse_optional_month(value: str, name: str) -> int | None:
+    text = value.strip()
+    if not text:
+        return None
+    return parse_int(text, name, 1, 12)
+
+
 def parse_memorial_years(value: str) -> tuple[int, ...]:
     parts = [part.strip() for part in value.split(",") if part.strip()]
     if not parts:
@@ -138,6 +170,18 @@ class Settings:
     timezone: str = DEFAULT_TIMEZONE
     memorial_years: tuple[int, ...] = DEFAULT_MEMORIAL_YEARS
     memorial_leap_day: str = "review"
+    finance_enabled: bool = False
+    transaction_details_enabled: bool = False
+    membership_fees_enabled: bool = False
+    cemetery_enabled: bool = False
+    cemetery_fees_enabled: bool = False
+    statistics_enabled: bool = False
+    individual_payment_status_enabled: bool = False
+    unpaid_details_enabled: bool = False
+    fiscal_year_start_month: int | None = None
+    membership_fee_category_ids: tuple[int, ...] = ()
+    cemetery_fee_category_ids: tuple[int, ...] = ()
+    statistics_max_years: int = DEFAULT_STATISTICS_MAX_YEARS
 
     @property
     def is_loopback(self) -> bool:
@@ -158,6 +202,42 @@ class Settings:
     @property
     def memorial_search_available(self) -> bool:
         return self.search_enabled and self.memorial_search_enabled
+
+    @property
+    def finance_available(self) -> bool:
+        return self.finance_enabled
+
+    @property
+    def transaction_details_available(self) -> bool:
+        return self.finance_enabled and self.transaction_details_enabled
+
+    @property
+    def membership_fees_available(self) -> bool:
+        return self.membership_fees_enabled
+
+    @property
+    def cemetery_available(self) -> bool:
+        return self.cemetery_enabled
+
+    @property
+    def cemetery_fees_available(self) -> bool:
+        return self.cemetery_fees_enabled
+
+    @property
+    def statistics_available(self) -> bool:
+        return self.statistics_enabled
+
+    @property
+    def financial_statistics_available(self) -> bool:
+        return self.statistics_enabled and self.finance_enabled
+
+    @property
+    def individual_payment_available(self) -> bool:
+        return self.individual_payment_status_enabled
+
+    @property
+    def unpaid_details_available(self) -> bool:
+        return self.unpaid_details_enabled
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
@@ -263,6 +343,51 @@ class Settings:
         if memorial_leap_day not in LEAP_DAY_POLICIES:
             raise ConfigError("JIIN_MEMORIAL_LEAP_DAY は review、feb28、mar01 のいずれかです。")
 
+        finance_enabled = parse_bool(
+            env.get("JIIN_FINANCE_ENABLED", "false"), "JIIN_FINANCE_ENABLED"
+        )
+        transaction_details_enabled = parse_bool(
+            env.get("JIIN_TRANSACTION_DETAILS_ENABLED", "false"),
+            "JIIN_TRANSACTION_DETAILS_ENABLED",
+        )
+        membership_fees_enabled = parse_bool(
+            env.get("JIIN_MEMBERSHIP_FEES_ENABLED", "false"), "JIIN_MEMBERSHIP_FEES_ENABLED"
+        )
+        cemetery_enabled = parse_bool(
+            env.get("JIIN_CEMETERY_ENABLED", "false"), "JIIN_CEMETERY_ENABLED"
+        )
+        cemetery_fees_enabled = parse_bool(
+            env.get("JIIN_CEMETERY_FEES_ENABLED", "false"), "JIIN_CEMETERY_FEES_ENABLED"
+        )
+        statistics_enabled = parse_bool(
+            env.get("JIIN_STATISTICS_ENABLED", "false"), "JIIN_STATISTICS_ENABLED"
+        )
+        individual_payment_status_enabled = parse_bool(
+            env.get("JIIN_INDIVIDUAL_PAYMENT_STATUS_ENABLED", "false"),
+            "JIIN_INDIVIDUAL_PAYMENT_STATUS_ENABLED",
+        )
+        unpaid_details_enabled = parse_bool(
+            env.get("JIIN_UNPAID_DETAILS_ENABLED", "false"), "JIIN_UNPAID_DETAILS_ENABLED"
+        )
+        fiscal_year_start_month = parse_optional_month(
+            env.get("JIIN_FISCAL_YEAR_START_MONTH", ""),
+            "JIIN_FISCAL_YEAR_START_MONTH",
+        )
+        membership_fee_category_ids = parse_id_list(
+            env.get("JIIN_MEMBERSHIP_FEE_CATEGORY_IDS", ""),
+            "JIIN_MEMBERSHIP_FEE_CATEGORY_IDS",
+        )
+        cemetery_fee_category_ids = parse_id_list(
+            env.get("JIIN_CEMETERY_FEE_CATEGORY_IDS", ""),
+            "JIIN_CEMETERY_FEE_CATEGORY_IDS",
+        )
+        statistics_max_years = parse_int(
+            env.get("JIIN_STATISTICS_MAX_YEARS", str(default.statistics_max_years)),
+            "JIIN_STATISTICS_MAX_YEARS",
+            1,
+            MAX_STATISTICS_MAX_YEARS,
+        )
+
         return cls(
             host=host,
             port=port,
@@ -285,4 +410,16 @@ class Settings:
             timezone=timezone,
             memorial_years=memorial_years,
             memorial_leap_day=memorial_leap_day,
+            finance_enabled=finance_enabled,
+            transaction_details_enabled=transaction_details_enabled,
+            membership_fees_enabled=membership_fees_enabled,
+            cemetery_enabled=cemetery_enabled,
+            cemetery_fees_enabled=cemetery_fees_enabled,
+            statistics_enabled=statistics_enabled,
+            individual_payment_status_enabled=individual_payment_status_enabled,
+            unpaid_details_enabled=unpaid_details_enabled,
+            fiscal_year_start_month=fiscal_year_start_month,
+            membership_fee_category_ids=membership_fee_category_ids,
+            cemetery_fee_category_ids=cemetery_fee_category_ids,
+            statistics_max_years=statistics_max_years,
         )
